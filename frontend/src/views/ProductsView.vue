@@ -56,7 +56,13 @@ async function submit() {
       error.value = e instanceof Error ? e.message : '产品参数 JSON 不合法'
       return
     }
-    await iotApi.createProduct({ ...form, params })
+    await iotApi.createProduct({
+      code: form.code,
+      name: form.name,
+      templateId: form.templateId,
+      description: form.description,
+      params,
+    })
     form.code = ''
     form.name = ''
     form.description = ''
