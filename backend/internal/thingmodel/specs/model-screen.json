@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "modelId": "screen",
+  "revision": "2026-12-22",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "显示屏", "en": "Screen", "th": "หน้าจอแสดงผล" },
+  "moduleRefs": ["device", "output"],
+  "productParams": [
+    {
+      "key": "outputCount",
+      "name": { "zh-CN": "输出路数", "en": "Output count", "th": "จำนวนเอาต์พุต" },
+      "dataType": "int32",
+      "required": true,
+      "default": 1,
+      "specs": { "min": 1, "max": 4 },
+      "description": "output 模块的实例数：单屏 1，双通道/双灯头设为 2"
+    },
+    {
+      "key": "mediaFormats",
+      "name": { "zh-CN": "支持的媒体格式", "en": "Supported media formats", "th": "รูปแบบสื่อที่รองรับ" },
+      "dataType": "array",
+      "required": false,
+      "specs": { "minSize": 1, "item": { "dataType": "text" } },
+      "description": "产品维护的媒体格式列表，如 mp4、jpg、png"
+    }
+  ],
+  "actionCard": {
+    "actions": [
+      {
+        "key": "screenOn",
+        "name": { "zh-CN": "开屏", "en": "Turn screen on", "th": "เปิดหน้าจอ" },
+        "service": "output.set_screen_state",
+        "priority": 10,
+        "waitForSuccess": false,
+        "exclusiveGroup": "screenState",
+        "preset": { "screen_state": 1 }
+      },
+      {
+        "key": "screenOff",
+        "name": { "zh-CN": "关屏", "en": "Turn screen off", "th": "ปิดหน้าจอ" },
+        "service": "output.set_screen_state",
+        "priority": 20,
+        "waitForSuccess": false,
+        "exclusiveGroup": "screenState",
+        "preset": { "screen_state": 2 }
+      }
+    ]
+  }
+}

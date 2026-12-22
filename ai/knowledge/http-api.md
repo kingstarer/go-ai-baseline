@@ -1,0 +1,43 @@
+# HTTP 接口约定
+
+路由集中注册在 `backend/internal/httpapi/router.go`，用 Go 1.22+ `net/http` 方法+路径模式（`GET /api/v1/devices/{id}`、`r.PathValue("id")`），不引第三方路由库。
+
+## 接口清单
+
+| 方法与路径 | 说明 |
+|---|---|
+| `GET /healthz` | 存活检查，返回 `{"status":"ok"}` |
+| `GET /api/v1/thing-model-templates` | 内置物模型模板摘要列表 `{"templates":[{id,name,revision,modules,productParams,telemetry}]}`（只用于创建产品时初始化；`telemetry` 按默认产品参数展开 `moduleInstance`） |
+| `GET /api/v1/products` | 产品列表（每项含 `modelId` 与 `params`） |
+| `POST /api/v1/products` | 创建产品（`code`、`name`、`templateId`、`description`、可选 `params`）；按模板复制一份产品自有物模型并校验 `params`（缺省必填取默认值）；返回 201 `{"product": ...}` |
+| `PATCH /api/v1/products/{id}` | 改产品 `name`、`description`、`params`（至少一项，`params` 为整体替换并按物模型重新校验）；`code` 与物模型创建后不可改；返回 `{"product": ...}` |
+| `DELETE /api/v1/products/{id}` | 删除产品（连同其物模型与无引用数据）；仍有设备引用 → 409 `conflict`；成功 204 |
+| `GET /api/v1/products/{id}/thing-model` | 该产品自有物模型完整展开 `{"model": {id, name, description, revision, functionRefs, productParams, actionCard, modules: [{moduleId, name, description, instances, expandedInstances, properties, telemetry, services, events, fields, enums}]}}`；`expandedInstances` 按产品 `params` 展开，产品不存在 → 404 `product_not_found` |
+| `GET /api/v1/devices` | 设备列表 |
+| `POST /api/v1/devices` | 登记设备（`productId`、`name`、`sn`、可选 `parentId`） |
+| `GET /api/v1/devices/{id}` | 设备详情 + 最新遥测 `{"device": ..., "latestTelemetry": [...]}` |
+| `PATCH /api/v1/devices/{id}` | 改设备 `name` 与/或 `lifecycleState`（1 启用、2 停用），至少一项；返回 `{"device": ...}` |
+| `DELETE /api/v1/devices/{id}` | 删除设备（无子设备时删除业务库设备与最新值；时序库历史保留至保留期）；有子设备引用 → 409 `conflict`；成功 204 |
+| `POST /api/v1/devices/{id}/telemetry` | 上报遥测（`items: [{moduleInstance, identifier, value, observedAt?}]`），按产品物模型与产品 `params` 校验实例与值（`specs` 范围/枚举/长度/数组/有限数等）；事务提交后异步写历史，历史失败不影响响应 |
+| `GET /api/v1/devices/{id}/telemetry/history` | 历史遥测：必填 `moduleInstance`、`identifier`、`from`、`to`（RFC3339，`from <= to`，总跨度 ≤31 天）；可选 `interval` 为 `raw/5m/1h/1d`（不传自动选最细粒度使点数 ≤1000：跨度 ≤1 天为 `raw`，非数值类型只允许 `raw`）。响应 `{"moduleInstance","identifier","dataType","unit","interval","points":[{t,value?}|{t,avg,min,max}]}`，`t` 为毫秒时间戳；raw 按时间升序，聚合按 UTC 桶升序 |
+
+## 错误体与状态码
+
+- 统一错误体：`{"error":{"code":"...","message":"..."}}`，由 `respond.go` 的 `writeError` 输出。
+- 领域错误 `iot.Error{Code, Message}` 由 `handleError` 映射状态码：`invalid_request` / `unknown_telemetry` / `invalid_value` → 400；`conflict` → 409（PG 唯一约束冲突 `23505`、外键引用 `23503` 均在 `store_pg.go` 翻译成领域错误）；`product_not_found` / `device_not_found` / `model_not_found` → 404；未识别错误记日志并返回 500 `internal_error`。
+- 产品 `params` 校验失败（未知键、缺必填、类型/范围/枚举/数组不合法）返回 400 `invalid_request`。
+- 上报的 `moduleInstance` 不满足实例规则（如 `output:3`、`output:01`、`output` 而非规范 `output:1`）或遥测项不在模型内返回 400 `unknown_telemetry`。
+- `invalid_id` → 400（路径参数不是正整数）。
+- 历史查询缺少 `moduleInstance`/`identifier`/`from`/`to`、时间非 RFC3339、`from > to`、跨度 >31 天、`interval` 不在白名单、显式 `raw` 跨度 >1 天或点数超 1000（SQL `LIMIT 1001` 判定）、聚合桶数超 1000、非数值类型请求聚合粒度 → 400 `invalid_request`；遥测项不在当前模型内 → 400 `unknown_telemetry`；设备不存在 → 404 `device_not_found`。
+- 上报值不满足 `specs` 或类型校验（含 `int32` 越界、`enum` 未命中枚举、`text` 超 1024、`float/double` 非有限数、`array` 元素不合法）→ 400 `invalid_value`。
+- 删除被引用实体（有设备的产品、有子设备的设备）→ 409 `conflict`；目标不存在 → 404 `*_not_found`；删除成功无响应体（204）。
+
+## 中间件
+
+- `recoverMiddleware`：panic 转 500 `internal_error` 并记日志。
+- `requestLogMiddleware`：`slog` JSON 记录方法、路径、状态码、耗时。
+- `corsMiddleware`：按 `APP_CORS_ORIGINS` 白名单放行，`OPTIONS` 预检返回 204。
+
+## 请求解码
+
+- `decodeJSON`：`http.MaxBytesReader` 限 1MB、`json.Decoder` 开 `UseNumber`、`DisallowUnknownFields`。

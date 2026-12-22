@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+jobs:
+  assets:
+    name: AI 资产自检
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 敏感词 / 技能 / 指针 / 知识卡 / 链接 / 迁移命名
+        run: python scripts/check-ai-assets.py
+      - name: 技能指针一致性
+        run: python scripts/sync_skill_pointers.py
+      - name: 前端页面规则（操作列 .row-actions）
+        run: python scripts/check-frontend-rules.py
+
+  backend:
+    name: 后端构建测试与端到端冒烟
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d app"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      timescaledb:
+        image: timescale/timescaledb:2.32.3-pg18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: app_timeseries
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d app_timeseries"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      APP_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app?sslmode=disable
+      APP_TIMESERIES_URL: postgres://postgres:postgres@localhost:5433/app_timeseries?sslmode=disable
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app?sslmode=disable
+      TEST_TIMESERIES_URL: postgres://postgres:postgres@localhost:5433/app_timeseries?sslmode=disable
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: backend/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+      - name: vet
+        run: go vet ./...
+      - name: test（含真实 PG 与 TimescaleDB 集成测试）
+        run: go test -race -p 1 ./...
+      - name: migrate
+        run: go run ./cmd/migrate
+      - name: 启动服务并跑冒烟
+        run: |
+          go build -o /tmp/server ./cmd/server
+          /tmp/server > /tmp/server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/healthz >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          BASE_URL=http://localhost:8080 bash ../scripts/smoke.sh
+
+  frontend:
+    name: 前端检查与构建
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

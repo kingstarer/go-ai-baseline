@@ -1,0 +1,10 @@
+{
+  "latest_commit": "unknown-api-rate-limited",
+  "latest_commit_date": "",
+  "file_hashes": {
+    "skills/productivity/grill-me/SKILL.md": "caaf8b8de1684f96e26b28f3c29189db5c89cce4b73e1c93d86164f66ef88637",
+    "skills/productivity/grilling/SKILL.md": "10ff989e7498b23b5acb49d5048f11dcd906757d2f79c5cdf8a00001381296f2"
+  },
+  "checked_at": "2026-09-05T17:05:00+08:00",
+  "note": "首次基线建立于 2026-09-05。文件哈希为真实抓取的 raw.githubusercontent.com/mattpocock/skills/main 内容；commit 字段因当时 GitHub API rate limit 未能获取，待网络可用时运行 --apply 自动校准。"
+}

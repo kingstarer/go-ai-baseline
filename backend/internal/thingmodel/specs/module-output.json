@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "output",
+  "instances": { "kind": "PRODUCT_COUNT", "min": 1, "max": 4, "countSource": "outputCount" },
+  "revision": "2026-12-22",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "输出通道", "en": "Output channel", "th": "ช่องเอาต์พุต" },
+  "description": "显示屏/双灯头等产品的输出通道，按产品参数 outputCount 展开为 output:1..output:N。",
+  "properties": [
+    {
+      "sourceMode": "derivable",
+      "identifier": "media_formats",
+      "name": { "zh-CN": "支持的媒体格式", "en": "Supported media formats", "th": "รูปแบบสื่อที่รองรับ" },
+      "dataType": "array",
+      "specs": { "minSize": 1, "item": { "dataType": "text" } },
+      "valueSource": "product_params",
+      "paramKey": "mediaFormats",
+      "description": { "zh-CN": "产品维护的媒体格式列表，如 mp4、jpg、png", "en": "Media formats maintained on the product, e.g. mp4, jpg, png", "th": "รูปแบบสื่อที่ดูแลในผลิตภัณฑ์ เช่น mp4, jpg, png" }
+    }
+  ],
+  "telemetry": [
+    {
+      "sourceMode": "device_only",
+      "identifier": "screen_state",
+      "name": { "zh-CN": "开关屏状态", "en": "Screen state", "th": "สถานะหน้าจอ" },
+      "dataType": "enum",
+      "specs": { "ref": "screen_state" },
+      "history": { "mode": 1 }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "brightness",
+      "name": { "zh-CN": "亮度", "en": "Brightness", "th": "ความสว่าง" },
+      "dataType": "int32",
+      "unit": "%",
+      "specs": { "min": 0, "max": 100 },
+      "history": { "mode": 1 }
+    }
+  ],
+  "services": [
+    {
+      "identifier": "set_screen_state",
+      "name": { "zh-CN": "设置开关屏", "en": "Set screen state", "th": "ตั้งค่าสถานะหน้าจอ" },
+      "callType": "async",
+      "input": [{ "ref": "screen_state", "required": true }],
+      "output": []
+    },
+    {
+      "identifier": "set_brightness",
+      "name": { "zh-CN": "设置亮度", "en": "Set brightness", "th": "ตั้งค่าความสว่าง" },
+      "callType": "async",
+      "input": [{ "ref": "brightness", "required": true }],
+      "output": []
+    }
+  ],
+  "events": [
+    {
+      "identifier": "screen_state_changed",
+      "name": { "zh-CN": "开关屏状态变化", "en": "Screen state changed", "th": "สถานะหน้าจอเปลี่ยนแปลง" },
+      "type": "info",
+      "params": [{ "ref": "screen_state", "required": true }]
+    }
+  ],
+  "fields": {
+    "screen_state": { "name": { "zh-CN": "开关屏状态", "en": "Screen state", "th": "สถานะหน้าจอ" }, "dataType": "enum", "specs": { "ref": "screen_state" } },
+    "brightness": { "name": { "zh-CN": "亮度", "en": "Brightness", "th": "ความสว่าง" }, "dataType": "int32", "unit": "%", "specs": { "min": 0, "max": 100 } }
+  },
+  "enums": {
+    "screen_state": [
+      { "value": 1, "code": "on", "name": { "zh-CN": "开屏", "en": "On", "th": "เปิด" } },
+      { "value": 2, "code": "off", "name": { "zh-CN": "关屏", "en": "Off", "th": "ปิด" } }
+    ]
+  }
+}

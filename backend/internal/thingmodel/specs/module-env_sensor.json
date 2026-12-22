@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "env_sensor",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-21",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "环境传感模块", "en": "Environment sensing module", "th": "โมดูลตรวจจับสภาพแวดล้อม" },
+  "description": "温湿度采集。",
+  "telemetry": [
+    {
+      "sourceMode": "device_only",
+      "identifier": "temperature",
+      "name": { "zh-CN": "温度", "en": "Temperature", "th": "อุณหภูมิ" },
+      "dataType": "double",
+      "unit": "°C",
+      "specs": { "min": -40, "max": 125 },
+      "history": { "mode": 2, "intervalSeconds": 300 }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "humidity",
+      "name": { "zh-CN": "湿度", "en": "Humidity", "th": "ความชื้น" },
+      "dataType": "double",
+      "unit": "%",
+      "specs": { "min": 0, "max": 100 },
+      "history": { "mode": 2, "intervalSeconds": 300 }
+    }
+  ],
+  "services": [],
+  "events": []
+}

@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "device",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-22",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "设备通用模块", "en": "Device common module", "th": "โมดูลอุปกรณ์ทั่วไป" },
+  "description": "每台设备共用的基础能力（类似 Matter 每台设备都有的 0 号根节点），单实例，实例名即 device。",
+  "properties": [
+    {
+      "sourceMode": "derivable",
+      "identifier": "serial_number",
+      "name": { "zh-CN": "设备序列号", "en": "Serial number", "th": "หมายเลขซีเรียลอุปกรณ์" },
+      "mandatory": true,
+      "dataType": "text",
+      "specs": { "minLength": 1, "maxLength": 128 },
+      "valueSource": "device_registry",
+      "description": { "zh-CN": "取设备登记的 SN", "en": "The SN registered for the device", "th": "หมายเลข SN ที่ลงทะเบียนไว้ของอุปกรณ์" }
+    }
+  ],
+  "telemetry": [
+    {
+      "sourceMode": "device_only",
+      "identifier": "online",
+      "name": { "zh-CN": "在线状态", "en": "Online status", "th": "สถานะออนไลน์" },
+      "mandatory": true,
+      "dataType": "bool",
+      "history": { "mode": 1 }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "firmware_version",
+      "name": { "zh-CN": "固件版本", "en": "Firmware version", "th": "เวอร์ชันเฟิร์มแวร์" },
+      "dataType": "text",
+      "specs": { "maxLength": 128 },
+      "history": { "mode": 1 }
+    }
+  ],
+  "services": [
+    {
+      "identifier": "reboot",
+      "name": { "zh-CN": "重启", "en": "Reboot", "th": "รีสตาร์ท" },
+      "callType": "async",
+      "input": [{ "ref": "reboot_delay", "required": true }],
+      "output": []
+    }
+  ],
+  "events": [
+    {
+      "identifier": "online_changed",
+      "name": { "zh-CN": "上下线变化", "en": "Online status changed", "th": "สถานะออนไลน์เปลี่ยนแปลง" },
+      "type": "info",
+      "params": [
+        { "ref": "online", "required": true },
+        { "ref": "reason", "required": true }
+      ]
+    }
+  ],
+  "fields": {
+    "online": { "name": { "zh-CN": "是否在线", "en": "Online", "th": "ออนไลน์" }, "dataType": "bool" },
+    "reason": { "name": { "zh-CN": "上下线原因", "en": "Reason", "th": "เหตุผล" }, "dataType": "enum", "specs": { "ref": "online_reason" } },
+    "reboot_delay": { "name": { "zh-CN": "延迟时间", "en": "Delay", "th": "เวลาหน่วง" }, "dataType": "int64", "unit": "ms", "specs": { "min": 0 } }
+  },
+  "enums": {
+    "online_reason": [
+      { "value": 1, "code": "connected", "name": { "zh-CN": "已连接", "en": "Connected", "th": "เชื่อมต่อแล้ว" } },
+      { "value": 2, "code": "timeout", "name": { "zh-CN": "心跳超时", "en": "Keepalive timeout", "th": "หมดเวลาหัวใจเต้น" } }
+    ]
+  }
+}
