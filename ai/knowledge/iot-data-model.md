@@ -12,7 +12,7 @@
 | 表 | 库 | 说明 |
 |---|---|---|
 | `iot_product` | 业务库 | 产品：`code` 唯一、`model_id` 等于产品编码（产品自有物模型 ID）、名称、描述、`params` JSONB 默认 `'{}'`（按模型 `productParams` 校验后的产品参数） |
-| `iot_thing_model` | 业务库 | 产品物模型快照：`product_id` 主键兼外键 → `iot_product(id)` `ON DELETE CASCADE`，`model_id` 唯一，`definition` JSONB 存从模板复制出的模型定义与引用模块定义 |
+| `iot_thing_model` | 业务库 | 产品物模型快照：`product_id` 主键兼外键 → `iot_product(id)` `ON DELETE CASCADE`，`model_id` 唯一，`definition` JSONB 存 `Snapshot{templateId, model, modules}`；模块与功能带 `origin`（`standard`/`custom`），可经编辑接口改名/新增或重置为模板（ADR-0008）；`updated_at` 随之刷新 |
 | `iot_device` | 业务库 | 设备：挂在产品下（`product_id` 外键，无级联），`sn` 唯一，`parent_did` 单父树、`root_did` 通讯根，`lifecycle_state` 默认 1（1 启用、2 停用），更新时刷新 `updated_at` |
 | `iot_telemetry_latest` | 业务库 | 每设备每个 `(module_instance, identifier)` 一行，主键 `(did, module_instance, identifier)`；值列与历史表同名同宽（`str_val VARCHAR(1024)`） |
 | `iot_telemetry_history` | 时序库 | 超表：`id` 库内序列（无主键/外键）、`did`、`module_instance`、`identifier`、`bool_val`、`long_val`、`double_val`、`str_val VARCHAR(1024)`、`json_val JSONB`、`observed_at TIMESTAMP(6) NOT NULL`、`create_time TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP`；按 `observed_at` 每天一个 chunk；索引 `idx_iot_telemetry_history_trend (did, module_instance, identifier, observed_at DESC)`；压缩 `segmentby = did, module_instance, identifier`、`orderby = observed_at DESC`，7 天后压缩；保留策略 180 天整块清理 |

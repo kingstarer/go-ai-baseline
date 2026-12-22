@@ -83,6 +83,7 @@
 | 功能类别隔离 | 四类功能（properties / telemetry / services / events）只允许各自字段，串用即加载失败（如属性带 `history`、遥测带 `valueSource`、服务带 `dataType`、事件带 `callType`）；同模块四类 `identifier` 合并唯一 |
 | 遥测（telemetry） | 设备上报的测量值/状态（如温度、在线状态），寻址键 `moduleInstance + identifier` |
 | 属性（properties） | 物模型中声明的配置/状态项（当前基线只定义结构与取值来源声明，未提供独立读写接口） |
+| 来源（`origin`） | 产品物模型节点来源：`standard` 来自内置标准模板/模块，`custom` 为产品新增；改名保留原来源，新增为 `custom`，恢复标准模板全部回到 `standard` |
 | 服务（services）/ 事件（events） | 可调用的设备能力与设备通知（当前基线只定义结构，未提供调用/订阅接口） |
 | 最新值（latest） | `iot_telemetry_latest`，每设备每个遥测键一行，后报覆盖前报 |
 | 历史（history） | 时序库 TimescaleDB 超表 `iot_telemetry_history`，按 `history.mode` 在业务事务提交后异步追加；`GET /api/v1/devices/{id}/telemetry/history` 必填时间范围并按 `raw/5m/1h/1d` 粒度查询 |

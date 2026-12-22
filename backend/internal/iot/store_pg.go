@@ -123,6 +123,20 @@ func (s *PostgresStore) GetProductModel(ctx context.Context, productID int64) ([
 	return definition, nil
 }
 
+func (s *PostgresStore) UpdateProductModel(ctx context.Context, productID int64, definition []byte) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE iot_thing_model
+		SET definition = $2, updated_at = now()
+		WHERE product_id = $1`, productID, string(definition))
+	if err != nil {
+		return fmt.Errorf("update product model: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return newError(CodeModelNotFound, "thing model for product %d not found", productID)
+	}
+	return nil
+}
+
 func (s *PostgresStore) GetProduct(ctx context.Context, id int64) (Product, error) {
 	var p Product
 	err := s.pool.QueryRow(ctx,

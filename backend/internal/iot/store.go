@@ -10,6 +10,7 @@ type BusinessStore interface {
 	GetProduct(ctx context.Context, id int64) (Product, error)
 	UpdateProduct(ctx context.Context, id int64, name, description string, params map[string]any) (Product, error)
 	GetProductModel(ctx context.Context, productID int64) ([]byte, error)
+	UpdateProductModel(ctx context.Context, productID int64, definition []byte) error
 	DeleteProduct(ctx context.Context, id int64) error
 
 	ListDevices(ctx context.Context) ([]Device, error)

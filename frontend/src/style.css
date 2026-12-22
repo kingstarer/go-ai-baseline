@@ -88,6 +88,71 @@ h4 {
   margin-top: 16px;
   padding-top: 4px;
   border-top: 1px solid var(--border);
+  padding-left: 10px;
+  border-left: 3px solid transparent;
+}
+
+.model-module.module-standard {
+  border-left-color: #93c5fd;
+}
+
+.model-module.module-custom {
+  border-left-color: #fdba74;
+}
+
+.origin-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.origin-badge.origin-standard {
+  color: #1d4ed8;
+  background: #dbeafe;
+  border-color: #bfdbfe;
+}
+
+.origin-badge.origin-custom {
+  color: #c2410c;
+  background: #ffedd5;
+  border-color: #fed7aa;
+}
+
+.edit-panel {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+.edit-panel .field input,
+.edit-panel .field select {
+  width: 140px;
+}
+
+.edit-panel .field input[placeholder] {
+  width: 160px;
+}
+
+.text-button {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 400;
+  cursor: pointer;
+  vertical-align: middle;
 }
 
 .hint,

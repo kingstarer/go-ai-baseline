@@ -146,6 +146,18 @@ func validateFileStructure(files []parsedFile, checkModelPattern bool) error {
 	moduleIDs := make(map[string]bool)
 	for _, pf := range files {
 		def := pf.def
+		if checkModelPattern {
+			if def.Origin != "" {
+				return fmt.Errorf("%s: standard definition cannot carry origin", pf.name)
+			}
+			for _, category := range categories {
+				for _, fn := range categoryList(def, category) {
+					if fn.Origin != "" {
+						return fmt.Errorf("%s: standard function %s.%s cannot carry origin", pf.name, def.ModuleID, fn.Identifier)
+					}
+				}
+			}
+		}
 		if def.SchemaVersion != 1 {
 			return fmt.Errorf("%s: unsupported schemaVersion %d", pf.name, def.SchemaVersion)
 		}

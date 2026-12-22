@@ -12,7 +12,9 @@
 | `POST /api/v1/products` | 创建产品（`code`、`name`、`templateId`、`description`、可选 `params`）；按模板复制一份产品自有物模型并校验 `params`（缺省必填取默认值）；返回 201 `{"product": ...}` |
 | `PATCH /api/v1/products/{id}` | 改产品 `name`、`description`、`params`（至少一项，`params` 为整体替换并按物模型重新校验）；`code` 与物模型创建后不可改；返回 `{"product": ...}` |
 | `DELETE /api/v1/products/{id}` | 删除产品（连同其物模型与无引用数据）；仍有设备引用 → 409 `conflict`；成功 204 |
-| `GET /api/v1/products/{id}/thing-model` | 该产品自有物模型完整展开 `{"model": {id, name, description, revision, functionRefs, productParams, actionCard, modules: [{moduleId, name, description, instances, expandedInstances, properties, telemetry, services, events, fields, enums}]}}`；`expandedInstances` 按产品 `params` 展开，产品不存在 → 404 `product_not_found` |
+| `GET /api/v1/products/{id}/thing-model` | 该产品自有物模型完整展开 `{"model": {id, name, description, revision, functionRefs, productParams, actionCard, modules: [{moduleId, name, description, instances, expandedInstances, properties, telemetry, services, events, fields, enums, origin}]}}`；模块与四类功能带 `origin: standard|custom`；`expandedInstances` 按产品 `params` 展开，产品不存在 → 404 `product_not_found` |
+| `PATCH /api/v1/products/{id}/thing-model` | 编辑产品自有物模型，一次一个操作：`{"op":"rename","kind":"module|property|telemetry|service|event","moduleId","identifier"?,"name":{zh-CN,en,th}}` 或 `{"op":"add","kind":"module|property|telemetry|service|event",...}`；标识符不可改；改名保留 `origin`，新增节点标记 `custom`；成功返回 `{"model": ...}`（同 GET） |
+| `POST /api/v1/products/{id}/thing-model/reset` | 按创建时模板恢复产品物模型为标准模板（清除自定义项与改名，不改产品 `params`）；返回 `{"model": ...}`；无法确定基线模板 → 400 `invalid_request` |
 | `GET /api/v1/devices` | 设备列表 |
 | `POST /api/v1/devices` | 登记设备（`productId`、`name`、`sn`、可选 `parentId`） |
 | `GET /api/v1/devices/{id}` | 设备详情 + 最新遥测 `{"device": ..., "latestTelemetry": [...]}` |
@@ -30,6 +32,7 @@
 - `invalid_id` → 400（路径参数不是正整数）。
 - 历史查询缺少 `moduleInstance`/`identifier`/`from`/`to`、时间非 RFC3339、`from > to`、跨度 >31 天、`interval` 不在白名单、显式 `raw` 跨度 >1 天或点数超 1000（SQL `LIMIT 1001` 判定）、聚合桶数超 1000、非数值类型请求聚合粒度 → 400 `invalid_request`；遥测项不在当前模型内 → 400 `unknown_telemetry`；设备不存在 → 404 `device_not_found`。
 - 上报值不满足 `specs` 或类型校验（含 `int32` 越界、`enum` 未命中枚举、`text` 超 1024、`float/double` 非有限数、`array` 元素不合法）→ 400 `invalid_value`。
+- 物模型编辑载荷非法/校验失败（未知 `op`/`kind`、缺名称、重复或非法标识符、引用不存在字段/枚举、PRODUCT_COUNT 计数参数不存在）→ 400 `invalid_request`；产品不存在 → 404 `product_not_found`。
 - 删除被引用实体（有设备的产品、有子设备的设备）→ 409 `conflict`；目标不存在 → 404 `*_not_found`；删除成功无响应体（204）。
 
 ## 中间件

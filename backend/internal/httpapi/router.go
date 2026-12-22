@@ -24,6 +24,8 @@ func New(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/products", h.listProducts)
 	mux.HandleFunc("POST /api/v1/products", h.createProduct)
 	mux.HandleFunc("GET /api/v1/products/{id}/thing-model", h.getProductThingModel)
+	mux.HandleFunc("PATCH /api/v1/products/{id}/thing-model", h.editProductThingModel)
+	mux.HandleFunc("POST /api/v1/products/{id}/thing-model/reset", h.resetProductThingModel)
 	mux.HandleFunc("PATCH /api/v1/products/{id}", h.updateProduct)
 	mux.HandleFunc("DELETE /api/v1/products/{id}", h.deleteProduct)
 	mux.HandleFunc("GET /api/v1/devices", h.listDevices)

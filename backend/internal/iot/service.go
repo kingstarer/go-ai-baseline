@@ -18,11 +18,12 @@ var productCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
 // Service 承载产品/设备/遥测的业务校验与编排。
 // models 是内置物模型模板；每个产品创建时复制出自己的物模型快照，并缓存在 modelCache（按产品 ID）。
 type Service struct {
-	store      BusinessStore
-	ts         TimeseriesStore
-	history    *historyWriter
-	models     *thingmodel.Registry
-	modelCache sync.Map // productID(int64) -> *thingmodel.Registry
+	store       BusinessStore
+	ts          TimeseriesStore
+	history     *historyWriter
+	models      *thingmodel.Registry
+	modelCache  sync.Map // productID(int64) -> *thingmodel.Registry
+	modelEditMu sync.Mutex
 }
 
 func NewService(store BusinessStore, ts TimeseriesStore, models *thingmodel.Registry) *Service {
@@ -59,11 +60,7 @@ func (s *Service) ModelDetail(ctx context.Context, productID int64) (thingmodel.
 	if err != nil {
 		return thingmodel.ModelDetail{}, err
 	}
-	detail, ok := reg.ModelDetail(product.ModelID, product.Params)
-	if !ok {
-		return thingmodel.ModelDetail{}, fmt.Errorf("thing model %q missing in product %d snapshot", product.ModelID, product.ID)
-	}
-	return detail, nil
+	return detailFromRegistry(reg, product)
 }
 
 // registryForProduct 加载并缓存产品自有物模型（模型定义创建后不再变化）。

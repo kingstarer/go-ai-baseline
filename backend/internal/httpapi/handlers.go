@@ -40,6 +40,37 @@ func (h *handlers) getProductThingModel(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"model": model})
 }
 
+func (h *handlers) editProductThingModel(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	var in iot.ThingModelEditInput
+	if err := decodeJSON(w, r, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid JSON body")
+		return
+	}
+	model, err := h.iot.EditThingModel(r.Context(), id, in)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"model": model})
+}
+
+func (h *handlers) resetProductThingModel(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseID(w, r)
+	if !ok {
+		return
+	}
+	model, err := h.iot.ResetThingModel(r.Context(), id)
+	if err != nil {
+		h.handleError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"model": model})
+}
+
 func (h *handlers) listProducts(w http.ResponseWriter, r *http.Request) {
 	products, err := h.iot.ListProducts(r.Context())
 	if err != nil {

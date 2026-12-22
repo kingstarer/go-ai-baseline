@@ -104,6 +104,14 @@ func (s *memStore) GetProductModel(_ context.Context, productID int64) ([]byte, 
 	return def, nil
 }
 
+func (s *memStore) UpdateProductModel(_ context.Context, productID int64, definition []byte) error {
+	if _, ok := s.models[productID]; !ok {
+		return &iot.Error{Code: iot.CodeModelNotFound, Message: fmt.Sprintf("thing model for product %d not found", productID)}
+	}
+	s.models[productID] = definition
+	return nil
+}
+
 func (s *memStore) GetProduct(_ context.Context, id int64) (iot.Product, error) {
 	p, ok := s.products[id]
 	if !ok {
@@ -653,6 +661,169 @@ func TestProductThingModelEndpoint(t *testing.T) {
 	res = do(t, h, http.MethodGet, "/api/v1/products/999/thing-model", "")
 	if res.Code != http.StatusNotFound || !strings.Contains(res.Body.String(), `"code":"product_not_found"`) {
 		t.Fatalf("missing product model: status = %d, body = %s", res.Code, res.Body.String())
+	}
+}
+
+func TestProductThingModelEditEndpoints(t *testing.T) {
+	h := newTestHandler(t)
+
+	res := do(t, h, http.MethodPost, "/api/v1/products",
+		`{"code":"sensor-edit-http","name":"可编辑传感","templateId":"env_sensor"}`)
+	if res.Code != http.StatusCreated {
+		t.Fatalf("create product status = %d, body = %s", res.Code, res.Body.String())
+	}
+	var created struct {
+		Product iot.Product `json:"product"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	productID := created.Product.ID
+	modelPath := fmt.Sprintf("/api/v1/products/%d/thing-model", productID)
+
+	decodeModel := func(body []byte) thingmodel.ModelDetail {
+		t.Helper()
+		var wrap struct {
+			Model thingmodel.ModelDetail `json:"model"`
+		}
+		if err := json.Unmarshal(body, &wrap); err != nil {
+			t.Fatalf("decode model: %v body=%s", err, body)
+		}
+		return wrap.Model
+	}
+
+	res = do(t, h, http.MethodGet, modelPath, "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("get model status = %d body = %s", res.Code, res.Body.String())
+	}
+	detail := decodeModel(res.Body.Bytes())
+	for _, mod := range detail.Modules {
+		if mod.Origin != thingmodel.OriginStandard {
+			t.Fatalf("initial module %s origin = %q", mod.ModuleID, mod.Origin)
+		}
+		for _, fn := range append(append(append(append([]thingmodel.Function{}, mod.Properties...), mod.Telemetry...), mod.Services...), mod.Events...) {
+			if fn.Origin != thingmodel.OriginStandard {
+				t.Fatalf("initial function %s.%s origin = %q", mod.ModuleID, fn.Identifier, fn.Origin)
+			}
+		}
+	}
+
+	// 改名仍是 standard。
+	res = do(t, h, http.MethodPatch, modelPath,
+		`{"op":"rename","kind":"module","moduleId":"device","name":{"zh-CN":"设备信息","en":"Device Info","th":"ข้อมูลอุปกรณ์"}}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("rename status = %d body = %s", res.Code, res.Body.String())
+	}
+	detail = decodeModel(res.Body.Bytes())
+	for _, mod := range detail.Modules {
+		if mod.ModuleID == "device" && (mod.Origin != thingmodel.OriginStandard || mod.Name["zh-CN"] != "设备信息") {
+			t.Fatalf("renamed module = %+v", mod)
+		}
+	}
+
+	// 新增模块 + 四类功能都是 custom。
+	res = do(t, h, http.MethodPatch, modelPath,
+		`{"op":"add","kind":"module","moduleId":"custom_sensor","name":{"zh-CN":"自定义传感","en":"Custom Sensor","th":"เซ็นเซอร์กำหนดเอง"},"instances":{"kind":"SINGLE"}}`)
+	if res.Code != http.StatusOK {
+		t.Fatalf("add module status = %d body = %s", res.Code, res.Body.String())
+	}
+	editBodies := []string{
+		`{"op":"add","kind":"property","moduleId":"custom_sensor","identifier":"level","name":{"zh-CN":"等级","en":"Level","th":"ระดับ"},"dataType":"int32","sourceMode":"device_only","valueSource":"device_report"}`,
+		`{"op":"add","kind":"telemetry","moduleId":"custom_sensor","identifier":"voltage","name":{"zh-CN":"电压","en":"Voltage","th":"แรงดัน"},"dataType":"double","sourceMode":"device_only","history":{"mode":1}}`,
+		`{"op":"add","kind":"service","moduleId":"device","identifier":"self_test","name":{"zh-CN":"自检","en":"Self Test","th":"ทดสอบตัวเอง"},"callType":"async"}`,
+		`{"op":"add","kind":"event","moduleId":"env_sensor","identifier":"overheat","name":{"zh-CN":"过热","en":"Overheat","th":"ร้อนเกินไป"},"type":"alert"}`,
+	}
+	for _, body := range editBodies {
+		res = do(t, h, http.MethodPatch, modelPath, body)
+		if res.Code != http.StatusOK {
+			t.Fatalf("edit %s status = %d body = %s", body, res.Code, res.Body.String())
+		}
+		detail = decodeModel(res.Body.Bytes())
+	}
+	checkOrigin := func(kind, moduleID, identifier, want string) {
+		t.Helper()
+		for _, mod := range detail.Modules {
+			if mod.ModuleID != moduleID {
+				continue
+			}
+			if kind == "module" {
+				if mod.Origin != want {
+					t.Fatalf("module %s origin = %q, want %q", moduleID, mod.Origin, want)
+				}
+				return
+			}
+			var list []thingmodel.Function
+			switch kind {
+			case "property":
+				list = mod.Properties
+			case "telemetry":
+				list = mod.Telemetry
+			case "service":
+				list = mod.Services
+			case "event":
+				list = mod.Events
+			}
+			for _, fn := range list {
+				if fn.Identifier == identifier {
+					if fn.Origin != want {
+						t.Fatalf("%s %s.%s origin = %q, want %q", kind, moduleID, identifier, fn.Origin, want)
+					}
+					return
+				}
+			}
+			t.Fatalf("%s %s.%s not found", kind, moduleID, identifier)
+		}
+		t.Fatalf("module %s not found", moduleID)
+	}
+	checkOrigin("module", "custom_sensor", "", thingmodel.OriginCustom)
+	checkOrigin("property", "custom_sensor", "level", thingmodel.OriginCustom)
+	checkOrigin("telemetry", "custom_sensor", "voltage", thingmodel.OriginCustom)
+	checkOrigin("service", "device", "self_test", thingmodel.OriginCustom)
+	checkOrigin("event", "env_sensor", "overheat", thingmodel.OriginCustom)
+	checkOrigin("telemetry", "env_sensor", "temperature", thingmodel.OriginStandard)
+
+	// 恢复标准模板。
+	res = do(t, h, http.MethodPost, modelPath+"/reset", "")
+	if res.Code != http.StatusOK {
+		t.Fatalf("reset status = %d body = %s", res.Code, res.Body.String())
+	}
+	detail = decodeModel(res.Body.Bytes())
+	for _, mod := range detail.Modules {
+		if mod.ModuleID == "custom_sensor" || mod.Origin != thingmodel.OriginStandard {
+			t.Fatalf("module after reset = %+v", mod)
+		}
+		if mod.ModuleID == "device" && mod.Name["zh-CN"] == "设备信息" {
+			t.Fatal("renamed module not restored after reset")
+		}
+		for _, fn := range append(append(append(append([]thingmodel.Function{}, mod.Properties...), mod.Telemetry...), mod.Services...), mod.Events...) {
+			if fn.Origin != thingmodel.OriginStandard {
+				t.Fatalf("function after reset origin = %q", fn.Origin)
+			}
+		}
+	}
+
+	// 参数/领域错误。
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		status int
+		code   string
+	}{
+		{"bad json", http.MethodPatch, modelPath, `{`, http.StatusBadRequest, `"code":"invalid_request"`},
+		{"bad op", http.MethodPatch, modelPath, `{"op":"delete","kind":"module","moduleId":"device"}`, http.StatusBadRequest, `"code":"invalid_request"`},
+		{"bad kind", http.MethodPatch, modelPath, `{"op":"rename","kind":"field","moduleId":"device","name":{"zh-CN":"a","en":"a","th":"a"}}`, http.StatusBadRequest, `"code":"invalid_request"`},
+		{"missing product patch", http.MethodPatch, "/api/v1/products/999/thing-model", `{"op":"rename","kind":"module","moduleId":"device","name":{"zh-CN":"a","en":"a","th":"a"}}`, http.StatusNotFound, `"code":"product_not_found"`},
+		{"missing product reset", http.MethodPost, "/api/v1/products/999/thing-model/reset", "", http.StatusNotFound, `"code":"product_not_found"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := do(t, h, tc.method, tc.path, tc.body)
+			if r.Code != tc.status || !strings.Contains(r.Body.String(), tc.code) {
+				t.Fatalf("status = %d body = %s, want %d %s", r.Code, r.Body.String(), tc.status, tc.code)
+			}
+		})
 	}
 }
 

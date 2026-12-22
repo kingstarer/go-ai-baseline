@@ -97,6 +97,12 @@ const (
 	SourceModeDerivable  = "derivable"
 )
 
+// 节点来源：标准模板/标准模块为 standard；产品新增的模块或功能为 custom。
+const (
+	OriginStandard = "standard"
+	OriginCustom   = "custom"
+)
+
 // Function 描述 properties / telemetry / services / events 中的一项功能。
 // 四类共用同一结构，各类别只允许出现自己的字段（加载器校验串用）。
 type Function struct {
@@ -117,6 +123,7 @@ type Function struct {
 	Params      []ParamRef `json:"params,omitempty"`
 	Input       []ParamRef `json:"input,omitempty"`
 	Output      []ParamRef `json:"output,omitempty"`
+	Origin      string     `json:"origin,omitempty"`
 }
 
 // ModuleID 返回所属模块名；加载校验后 Module 均已归一化为显式值。
@@ -197,4 +204,5 @@ type Definition struct {
 	Events        []Function             `json:"events,omitempty"`
 	Fields        map[string]Field       `json:"fields,omitempty"`
 	Enums         map[string][]EnumValue `json:"enums,omitempty"`
+	Origin        string                 `json:"origin,omitempty"`
 }

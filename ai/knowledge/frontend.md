@@ -13,7 +13,7 @@
 | `src/views/ProductsView.vue` | 产品列表（含“产品参数”列）+ 创建（模板下拉取自 `/thing-model-templates`，按模板 `productParams` 填 `params` JSON）+ 编辑（名称、描述、`params` JSON）+ 删除（确认） |
 | `src/views/DevicesView.vue` | 设备列表 + 登记（产品下拉显示 `名称（编码）`）+ 删除（确认） |
 | `src/views/DeviceDetailView.vue` | 设备详情：编辑名称与生命周期状态、删除；按产品物模型快照与 `expandedInstances` 生成模拟上报表单（多实例项显示 `名称（output:1）`）；展示最新遥测与历史遥测（遥测项下拉、`from`/`to` 本地时间输入默认最近 1 小时、粒度自动/raw/5m/1h/1d、查询按钮，表格按 `t` 毫秒渲染；raw 显示值，聚合显示平均/最小/最大） |
-| `src/views/ThingModelsView.vue` | 物模型查看：按产品选择（`?product=<id>` 指定），展示该产品物模型快照的来源模板、产品参数表、动作卡片表、模块实例规则与 `expandedInstances`、四类功能（属性/遥测含取值来源或来源模式列） |
+| `src/views/ThingModelsView.vue` | 物模型查看与编辑：按产品选择（`?product=<id>` 指定），展示来源模板、产品参数表、动作卡片表、模块实例规则与 `expandedInstances`、四类功能；用文字徽标 + 蓝/橙颜色区分 `standard`/`custom`，支持模块/功能改名、新增模块与四类功能表单、恢复标准模板 |
 | `eslint.config.js` | ESLint 9 flat config：`@eslint/js` recommended + typescript-eslint recommended + `pluginVue.configs['flat/essential']` |
 
 ## 约定
@@ -26,6 +26,7 @@
 - 历史遥测调用 `listTelemetryHistory(id, {moduleInstance, identifier, from, to, interval?})`（响应 `TelemetryHistoryResult`），时间输入转 RFC3339；默认选第一个 `history.mode` 非 0 的遥测项并在时间窗变化时重新查询，跨度和粒度错误以后端 `invalid_request` 为准。
 - 遥测上报表单按 `dataType` 选控件并转换：`bool` → 开关；`float/double` 数字输入 `Number()`；`int32/int64/enum/date` 整数输入（`enum` 传枚举整数值、`date` 传毫秒时间戳）；`struct/array` 文本输入 JSON（分别要求对象/数组，提交前 `JSON.parse`）；`text` 文本。前端只做基础语法/非空校验，类型与 `specs` 合法性以后端 `invalid_value` 为准；实例项遍历 `expandedInstances`，多实例项用 `名称（output:1）` 文案并以完整 `moduleInstance` 作为上报与历史筛选键。
 - 产品参数在表单中以 JSON 对象文本编辑（默认 `{}`），前端只校验 JSON 对象语法，键/类型/范围合法性以后端 `invalid_request` 为准；模板提示展示所选模板的 `productParams`。
+- 物模型页用文字徽标 + 颜色区分来源（标准=蓝、自定义=橙，不只靠颜色）；改名/新增只提交变更操作，标识符（`moduleId`/`identifier`）只读不可改；名称中文必填，英文/泰文留空用中文补齐；`specs` 等 JSON 文本与字段引用只做语法/非空预校验，类型与模型规则由后端校验并显示 `error.message`；新增遥测后设备详情页自动按最新模型渲染上报表单。
 - **表格操作列统一样式**：同一 `td` 里有两个及以上可点击元素（链接、按钮）时，必须包在 `.row-actions` 容器内（`style.css` 统一 `display:flex; align-items:center; gap:8px; white-space:nowrap`），不靠手写 margin 或空格分隔；`scripts/check-frontend-rules.py` 会扫描 `frontend/src/**/*.vue` 的 `<td>` 与 `style.css` 校验。
 - `vite.config.ts` 代理 `/api` → `http://localhost:8080`，后端端口变动时改这里或设代理目标。
 - 构建脚本 `npm run build` 先 `vue-tsc --noEmit` 再 `vite build`，类型不过不出包；`npm run lint` 必须 0 错误（Vue 只启用 essential 防错规则，不开 flat/recommended 的大量排版警告）。

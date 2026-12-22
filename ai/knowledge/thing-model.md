@@ -111,12 +111,21 @@
 ## 模板、产品快照与运行期
 
 - **内置模板**：`specs/` 下的模型定义只是模板，`GET /api/v1/thing-model-templates` 返回摘要 `ModelSummary{id,name,revision,modules,productParams,telemetry[]}`；摘要中的 `telemetry` 按模型 `productParams` 的 `default` 值（缺省按实例规则 `min`）展开 `moduleInstance`。
-- **产品自有物模型（1:1）**：创建产品时 `ExportModel(templateID, code)` 复制模型定义与它引用的模块定义（`moduleRefs` 及 `functionRefs` 所属模块，按模块名排序），序列化为 `Snapshot{model, modules}` 存入 `iot_thing_model.definition`。`LoadSnapshot(data)` 校验根对象必须只含 `modelId` 的模型、各模块只含 `moduleId`，再复用全套校验；快照缺失返回 `model_not_found`。
-- **物模型详情**：`ModelDetail(modelID, params)` 返回 `{id,name,description,revision,functionRefs,productParams,actionCard,modules[]}`；每个模块含 `moduleId,name,description,instances,expandedInstances`（按产品 `params` 展开的实例名）、`properties,telemetry,services,events,fields,enums`。`GET /api/v1/products/{id}/thing-model` 即返回该结构。
+- **产品自有物模型（1:1）**：创建产品时 `ExportModel(templateID, code)` 复制模型定义与它引用的模块定义（`moduleRefs` 及 `functionRefs` 所属模块，按模块名排序），并写入 `Snapshot{templateId, model, modules}`：模块与四类功能 `origin=standard`；存入 `iot_thing_model.definition`。`LoadSnapshot(data)` 校验根对象必须只含 `modelId` 的模型、各模块只含 `moduleId`，旧快照缺失 `origin` 归一化为 `standard`，非法 `origin` 拒绝；`specs/` 标准定义文件不得携带 `origin`。快照缺失返回 `model_not_found`。
+- **物模型详情**：`ModelDetail(modelID, params)` 返回 `{id,name,description,revision,functionRefs,productParams,actionCard,modules[]}`；每个模块含 `moduleId,name,description,instances,expandedInstances`（按产品 `params` 展开的实例名）、`properties,telemetry,services,events,fields,enums,origin`，四类功能含 `origin`（`standard`/`custom`）。`GET /api/v1/products/{id}/thing-model` 即返回该结构。
 - **遥测寻址**：`LookupTelemetry(modelID, moduleInstance, identifier, params)` 只在模型 telemetry 功能中匹配，且 `Contains(module, rule, params, moduleInstance)` 必须成立；上报与历史查询都必传 `moduleInstance` 与 `identifier` 并用它校验，不匹配返回 400 `unknown_telemetry`。
 - **上报值校验与列映射**：`ValidateTelemetryValue(fn, value)` 按 `specs` 校验（`int32` 自然范围与 `min/max`、`int64/date` 整数、`enum` 必须命中 `specs.ref` 枚举、`float/double` 有限数与范围、`text` 长度且 ≤1024、`struct` 对象、`array` 数组与 `minSize`/`item` 逐项；整数拒绝小数截断），失败返回 400 `invalid_value`。落库映射：`bool → bool_val`、`int32/int64/enum/date → long_val`（`date` 为毫秒时间戳）、`float/double → double_val`、`text → str_val`、`struct/array → json_val`；详见 `ai/knowledge/iot-data-model.md`。
 - **历史策略**：遥测 `history.mode` 决定历史写入（`0` 不写、`1` 值变化才写、`2` 距上次历史达到 `intervalSeconds` 才写），最新值始终 upsert；历史在业务事务提交后异步写时序库，详见 `ai/knowledge/iot-data-model.md`。
 - **产品参数**：`iot_product.params` 保存校验后的产品参数（JSONB，默认 `{}`）；创建产品可带 `params`，更新产品可整体替换 `params`（替换时按产品自有物模型的 `productParams` 重新校验）；产品详情结构与列表接口都返回 `params`。
+
+## 产品物模型编辑（ADR-0008）
+
+- 编辑只针对产品自有快照，不改内置标准 JSON；`moduleId`/`identifier` 不可改（遥测/历史/服务引用寻址键），`name` 可改三语显示名称。
+- 改名保留原 `origin`：标准项改名后仍是 `standard`；自定义项改名后仍是 `custom`。
+- 支持新增模块（`SINGLE`，或 `PRODUCT_COUNT` 且 `countSource` 必须是模型已有 `int32` 产品参数）与四类功能（属性/遥测/服务/事件）；新增节点由服务端写 `origin=custom`，追加后复用 `LoadSnapshot` 全量校验：属性/遥测 `dataType/sourceMode/specs/history`、属性 `valueSource/paramKey`、服务 `callType/input/output`、事件 `type/params` 规则同标准定义；新增服务/事件只能引用模型已有 `fields`，枚举 `specs.ref` 只能引用所属模块已有 `enums`。
+- `PATCH /api/v1/products/{id}/thing-model` 一次执行一个 `{op:"rename"|"add", kind:"module"|"property"|"telemetry"|"service"|"event", ...}` 操作；`POST /api/v1/products/{id}/thing-model/reset` 按快照 `templateId` 重新导出标准模板（旧快照无 `templateId` 时按内置模板内容匹配；编辑旧快照时会自动补齐能匹配的 `templateId`），恢复后自定义项与改名全部清除、产品参数不变。
+- 编辑/恢复直接更新 `iot_thing_model.definition` JSONB 与 `updated_at`，不新增迁移；服务层有互斥锁并刷新产品模型缓存，修改后新上报与前端表单立即按新模型生效。
+- 本轮不编辑 `productParams`/`actionCard`/`fields`/`enums`，不删除单个自定义项（只能恢复标准模板）；不做属性/服务/事件运行期读写调用。
 
 ## 新增/修改物模型
 

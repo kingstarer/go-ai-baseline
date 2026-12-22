@@ -77,6 +77,14 @@ func (f *fakeStore) GetProductModel(_ context.Context, productID int64) ([]byte,
 	return def, nil
 }
 
+func (f *fakeStore) UpdateProductModel(_ context.Context, productID int64, definition []byte) error {
+	if _, ok := f.models[productID]; !ok {
+		return newError(CodeModelNotFound, "thing model for product %d not found", productID)
+	}
+	f.models[productID] = definition
+	return nil
+}
+
 func (f *fakeStore) GetProduct(_ context.Context, id int64) (Product, error) {
 	p, ok := f.products[id]
 	if !ok {

@@ -677,6 +677,111 @@ func TestIntegrationHistoryChunkPruning(t *testing.T) {
 	}
 }
 
+func TestIntegrationThingModelEditAndReset(t *testing.T) {
+	svc, pool, _ := integrationService(t)
+	ctx := context.Background()
+
+	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-edit-pg", Name: "PG编辑", TemplateID: "env_sensor"})
+	if err != nil {
+		t.Fatalf("CreateProduct: %v", err)
+	}
+	dev, err := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "编辑设备", SN: "PG-EDIT-1"})
+	if err != nil {
+		t.Fatalf("CreateDevice: %v", err)
+	}
+	detail, err := svc.ModelDetail(ctx, product.ID)
+	if err != nil {
+		t.Fatalf("ModelDetail: %v", err)
+	}
+	origSerialName := findFunctionDetail(detail, "device", "property", "serial_number").Name["zh-CN"]
+
+	detail, err = svc.EditThingModel(ctx, product.ID, ThingModelEditInput{
+		Op: "rename", Kind: "property", ModuleID: "device", Identifier: "serial_number",
+		Name: map[string]string{"zh-CN": "设备编号", "en": "Device No", "th": "รหัสอุปกรณ์"},
+	})
+	if err != nil {
+		t.Fatalf("rename property: %v", err)
+	}
+	if fn := findFunctionDetail(detail, "device", "property", "serial_number"); fn == nil || fn.Origin != thingmodel.OriginStandard || fn.Name["zh-CN"] != "设备编号" {
+		t.Fatalf("renamed property = %+v", fn)
+	}
+	if _, err := svc.EditThingModel(ctx, product.ID, ThingModelEditInput{
+		Op: "add", Kind: "module", ModuleID: "custom_telemetry",
+		Name:      map[string]string{"zh-CN": "自定义遥测", "en": "Custom Telemetry", "th": "กำหนดเอง"},
+		Instances: &thingmodel.Instances{Kind: thingmodel.InstanceSingle},
+	}); err != nil {
+		t.Fatalf("add module: %v", err)
+	}
+	detail, err = svc.EditThingModel(ctx, product.ID, ThingModelEditInput{
+		Op: "add", Kind: "telemetry", ModuleID: "custom_telemetry", Identifier: "voltage",
+		Name:       map[string]string{"zh-CN": "电压", "en": "Voltage", "th": "แรงดัน"},
+		DataType:   "double",
+		SourceMode: thingmodel.SourceModeDeviceOnly,
+		History:    &thingmodel.History{Mode: intPtr(thingmodel.HistoryModeOnChange)},
+	})
+	if err != nil {
+		t.Fatalf("add telemetry: %v", err)
+	}
+	if fn := findFunctionDetail(detail, "custom_telemetry", "telemetry", "voltage"); fn == nil || fn.Origin != thingmodel.OriginCustom {
+		t.Fatalf("custom telemetry = %+v", fn)
+	}
+
+	var templateID string
+	if err := pool.QueryRow(ctx, `SELECT definition->>'templateId' FROM iot_thing_model WHERE product_id = $1`, product.ID).Scan(&templateID); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := pool.QueryRow(ctx, `SELECT definition::text FROM iot_thing_model WHERE product_id = $1`, product.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if templateID != "env_sensor" || !strings.Contains(raw, `"origin": "custom"`) || !strings.Contains(raw, "custom_telemetry") {
+		t.Fatalf("stored definition templateId=%q raw=%s", templateID, raw)
+	}
+
+	at := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
+	if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
+		ModuleInstance: "custom_telemetry", Identifier: "voltage", Value: json.Number("12.5"), ObservedAt: &at,
+	}}); err != nil {
+		t.Fatalf("ReportTelemetry custom: %v", err)
+	}
+	if err := svc.FlushHistory(ctx); err != nil {
+		t.Fatalf("FlushHistory: %v", err)
+	}
+	hist, err := svc.HistoryTelemetry(ctx, dev.ID, HistoryQuery{
+		ModuleInstance: "custom_telemetry", Identifier: "voltage",
+		From: at.Add(-time.Minute), To: at.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("HistoryTelemetry custom: %v", err)
+	}
+	if len(hist.Points) != 1 || hist.Points[0].Value != 12.5 {
+		t.Fatalf("custom history = %+v", hist)
+	}
+
+	detail, err = svc.ResetThingModel(ctx, product.ID)
+	if err != nil {
+		t.Fatalf("ResetThingModel: %v", err)
+	}
+	if findModuleDetail(detail, "custom_telemetry") != nil {
+		t.Fatal("custom module still present after reset")
+	}
+	if fn := findFunctionDetail(detail, "device", "property", "serial_number"); fn == nil || fn.Origin != thingmodel.OriginStandard || fn.Name["zh-CN"] != origSerialName {
+		t.Fatalf("standard property after reset = %+v", fn)
+	}
+	var rawAfter string
+	if err := pool.QueryRow(ctx, `SELECT definition::text FROM iot_thing_model WHERE product_id = $1`, product.ID).Scan(&rawAfter); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rawAfter, "custom_telemetry") || strings.Contains(rawAfter, `"origin": "custom"`) {
+		t.Fatalf("definition after reset still has custom data: %s", rawAfter)
+	}
+	if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
+		ModuleInstance: "custom_telemetry", Identifier: "voltage", Value: 12.5,
+	}}); errorCode(err) != CodeUnknownTelemetry {
+		t.Fatalf("report custom telemetry after reset error = %v, want unknown_telemetry", err)
+	}
+}
+
 func paramInt(v any) int {
 	switch n := v.(type) {
 	case int:

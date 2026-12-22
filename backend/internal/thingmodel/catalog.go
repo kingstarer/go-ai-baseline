@@ -48,6 +48,7 @@ type ModuleDetail struct {
 	Events            []Function             `json:"events,omitempty"`
 	Fields            map[string]Field       `json:"fields,omitempty"`
 	Enums             map[string][]EnumValue `json:"enums,omitempty"`
+	Origin            string                 `json:"origin"`
 }
 
 // ModelDetail 是单个模型的完整展开，供物模型查看与设备详情页使用。
@@ -248,6 +249,7 @@ func (r *Registry) ModelDetail(modelID string, params map[string]any) (ModelDeta
 			Events:            append([]Function(nil), mod.Events...),
 			Fields:            mod.Fields,
 			Enums:             mod.Enums,
+			Origin:            mod.Origin,
 		})
 	}
 	return detail, true

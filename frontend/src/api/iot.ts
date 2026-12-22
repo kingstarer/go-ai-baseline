@@ -55,6 +55,7 @@ export interface FunctionSpec {
   output?: ParamRef[]
   params?: ParamRef[]
   description?: I18n
+  origin?: 'standard' | 'custom'
 }
 
 export interface FieldDef {
@@ -112,6 +113,31 @@ export interface ModuleDetail {
   events?: FunctionSpec[]
   fields?: Record<string, FieldDef>
   enums?: Record<string, EnumValue[]>
+  origin?: 'standard' | 'custom'
+}
+
+export type ThingModelNodeKind = 'module' | 'property' | 'telemetry' | 'service' | 'event'
+
+export interface ThingModelEditInput {
+  op: 'rename' | 'add'
+  kind: ThingModelNodeKind
+  moduleId?: string
+  identifier?: string
+  name: I18n
+  description?: string
+  instances?: InstanceRule
+  dataType?: string
+  unit?: string
+  specs?: Specs
+  sourceMode?: string
+  valueSource?: string
+  paramKey?: string
+  history?: { mode: number; intervalSeconds?: number }
+  callType?: string
+  input?: ParamRef[]
+  output?: ParamRef[]
+  type?: string
+  params?: ParamRef[]
 }
 
 export interface ThingModelDetail {
@@ -193,6 +219,15 @@ export const iotApi = {
   listThingModelTemplates: () => apiFetch<{ templates: ModelSummary[] }>('/api/v1/thing-model-templates'),
   getProductThingModel: (productId: number | string) =>
     apiFetch<{ model: ThingModelDetail }>(`/api/v1/products/${productId}/thing-model`),
+  editProductThingModel: (productId: number | string, body: ThingModelEditInput) =>
+    apiFetch<{ model: ThingModelDetail }>(`/api/v1/products/${productId}/thing-model`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  resetProductThingModel: (productId: number | string) =>
+    apiFetch<{ model: ThingModelDetail }>(`/api/v1/products/${productId}/thing-model/reset`, {
+      method: 'POST',
+    }),
 
   listProducts: () => apiFetch<{ products: Product[] }>('/api/v1/products'),
   createProduct: (body: {
