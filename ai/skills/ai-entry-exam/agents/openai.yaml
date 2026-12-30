@@ -1,0 +1,4 @@
+interface:
+  display_name: "AI 入门考试"
+  short_description: "用基础题和隔离的 Go 实作验证新模型的开发能力与证据可信度"
+  default_prompt: "使用 $ai-entry-exam 组织一次 AI 工程入门考试，给出试卷、独立验收和能力建议。"
