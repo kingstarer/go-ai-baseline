@@ -56,6 +56,12 @@ func integrationService(t *testing.T) (*Service, *pgxpool.Pool, *pgxpool.Pool) {
 	return svc, pool, tsPool
 }
 
+// 取前天 UTC 正午，样本及次日对照点都在压缩和清理窗口之前，查询窗口也不会跨日。
+func historyTestBase() time.Time {
+	day := time.Now().UTC().AddDate(0, 0, -2)
+	return time.Date(day.Year(), day.Month(), day.Day(), 12, 0, 0, 0, time.UTC)
+}
+
 func TestIntegrationDeviceTreeAndTelemetry(t *testing.T) {
 	svc, pool, tsPool := integrationService(t)
 	ctx := context.Background()
@@ -118,7 +124,7 @@ func TestIntegrationDeviceTreeAndTelemetry(t *testing.T) {
 		t.Fatal("missing parent should fail")
 	}
 
-	observed := time.Date(2026, 12, 21, 4, 0, 0, 0, time.UTC)
+	observed := historyTestBase()
 	applied, err := svc.ReportTelemetry(ctx, child.ID, []TelemetryInput{
 		{ModuleInstance: "env_sensor", Identifier: "temperature", Value: 23.5, ObservedAt: &observed},
 		{ModuleInstance: "device", Identifier: "online", Value: true, ObservedAt: &observed},
@@ -206,9 +212,10 @@ func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDevice: %v", err)
 	}
+	base := historyTestBase()
 	at := func(sec int) *time.Time {
-		t := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC).Add(time.Duration(sec) * time.Second)
-		return &t
+		observed := base.Add(time.Duration(sec) * time.Second)
+		return &observed
 	}
 	report := func(module, id string, value any, sec int) {
 		t.Helper()
@@ -221,7 +228,6 @@ func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 			t.Fatalf("FlushHistory: %v", err)
 		}
 	}
-	base := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
 	history := func(module, id string, from, to time.Time) HistoryResult {
 		t.Helper()
 		res, err := svc.HistoryTelemetry(ctx, dev.ID, HistoryQuery{
@@ -291,7 +297,7 @@ func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 		t.Fatalf("history not ordered asc: %+v", res.Points)
 	}
 
-	// 时间窗过滤：只取 02:05 之后的点。
+	// 时间窗过滤：从第 5 分钟开始，包含起点。
 	res = history("env_sensor", "temperature", base.Add(5*time.Minute), base.Add(2*time.Hour))
 	if len(res.Points) != 1 || res.Points[0].Value != 20.5 {
 		t.Fatalf("temperature history from = %+v, want only 20.5", res)
@@ -524,7 +530,7 @@ func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDevice: %v", err)
 	}
-	base := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+	base := historyTestBase()
 	report := func(identifier string, value any, offset time.Duration) {
 		t.Helper()
 		at := base.Add(offset)
@@ -615,12 +621,12 @@ func TestIntegrationHistoryChunkPruning(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateDevice: %v", err)
 	}
-	base := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+	base := historyTestBase()
 	a, b := 20.0, 30.0
 	ts := NewTimeseriesPG(tsPool)
 	if err := ts.AppendHistory(ctx, []TelemetryHistoryRow{
 		{Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &a, ObservedAt: base},
-		{Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &b, ObservedAt: base.Add(10 * 24 * time.Hour)},
+		{Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &b, ObservedAt: base.Add(24 * time.Hour)},
 	}); err != nil {
 		t.Fatalf("AppendHistory: %v", err)
 	}
@@ -738,7 +744,7 @@ func TestIntegrationThingModelEditAndReset(t *testing.T) {
 		t.Fatalf("stored definition templateId=%q raw=%s", templateID, raw)
 	}
 
-	at := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
+	at := historyTestBase()
 	if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
 		ModuleInstance: "custom_telemetry", Identifier: "voltage", Value: json.Number("12.5"), ObservedAt: &at,
 	}}); err != nil {
