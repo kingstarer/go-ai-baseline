@@ -4,6 +4,7 @@
 
 | 关键词 | 文件 | 一句话结论 |
 |---|---|---|
+| bugctl SQLite 缺陷 查重 复验 request-key VERSION_CONFLICT worktree 漏检原因 | bugctl.md | 同一数据库按项目短码编号，重试核对请求键和版本。保留失败复验和再次修复记录，统计排除拒绝与重复项 |
 | 物模型 moduleId modelId moduleRefs functionRefs 三语 dataType unit history sourceMode valueSource paramKey specs fields enums 实例 instances SINGLE PRODUCT_COUNT productParams actionCard 校验 新增遥测 模板 快照 ExportModel LoadSnapshot origin standard custom 编辑 恢复模板 | thing-model.md | 模块+模型两层内嵌 JSON 启动全量校验（四类功能字段隔离、实例规则、productParams、actionCard、fields/enums）；PRODUCT_COUNT 按产品参数展开 `module:1..N` 并参与上报/历史寻址；产品创建时复制自有快照（1:1），可改名显示名/新增自定义模块与四类功能/恢复标准模板，标识符不可改、来源按项标 standard/custom |
 | 表结构 iot_product params iot_thing_model iot_device root_did parent_did 遥测分列 最新值 历史 history.mode 变化记录 周期上报 设备更新 产品物模型一对一 级联 删除冲突 多实例寻址 两库 TimescaleDB 超表 双库 异步历史 降采样 值校验 origin 编辑快照 | iot-data-model.md | 业务库存产品/物模型/设备/最新值，时序库（TimescaleDB）存 `iot_telemetry_history` 超表（按天分块、7 天压缩、180 天保留）；提交后异步写历史、失败不影响上报；历史查询必填时间范围与 `raw/5m/1h/1d` 粒度；值列映射 `enum/date→long_val`、`struct/array→json_val`、`text→str_val(1024)` 并按 `specs` 校验；删除设备只删业务库设备与最新值；产品物模型快照带 templateId/origin 可编辑恢复 |
 | 迁移 migration schema_migrations checksum 乱序 baseline V1 cmd/migrate 建表 加字段 取号 撞号 renumber 登记表 双目录 timeseries | db-migrations.md | 两套嵌入目录（业务 sql/、时序 timeseries/）各自独立迁移与校验，共用全局唯一版本号与 docs/migrations.md 登记表；server 启动只校验两库；并行取号用 migration_number.py |

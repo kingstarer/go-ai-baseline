@@ -1,6 +1,9 @@
 # 构建产物
 /backend/server
 /backend/bin/
+/tools/bugctl/bugctl
+/tools/bugctl/bugctl.exe
+/tools/bugctl/data/
 /frontend/dist/
 /frontend/node_modules/
 

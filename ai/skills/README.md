@@ -11,6 +11,7 @@
 | 技能 | 用途 |
 |---|---|
 | [ai-entry-exam](ai-entry-exam/SKILL.md) | AI 入门考试与新模型准入，含 12 道基础题、Go 实作、离线判分及分工建议 |
+| [bugctl](bugctl/SKILL.md) | 本地缺陷查重、登记、修复、复验、交接与统计。配套 [Go 源码](../../tools/bugctl/README.md) 和隔离测试 |
 | `brainstorming` | 开工前把需求问清楚，集中一轮问完再动手 |
 | `grill-me-pro` | 动手前拷问计划/方案（决策树、分轮追问、每问带推荐答案） |
 | `verification-before-completion` | 宣布完成前强制自证：构建过、逐条验证过、无遗留 |
