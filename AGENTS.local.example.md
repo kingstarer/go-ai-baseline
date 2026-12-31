@@ -2,22 +2,24 @@
 
 > 用法：复制成仓库根目录的 `AGENTS.local.md`（已 gitignore、不入库），按自己的机器填写，用不到的节删掉。
 > 只写对这台机器、这个人成立的信息；对所有协作者都成立的规则写 `AGENTS.md`。
-> 个人口令、私钥、个人账号只能写在本文件，不得写进模板或仓库里的任何文件。
+> 这里只记环境变量名和本机配置入口。凭据由运行环境或密钥管理器提供。
 > 本文件不放宽 `AGENTS.md` 的红线（安全、删除、git 规则仍按 `AGENTS.md`）。
 
 ## 本机工具
 
-- Go：`<版本 / 安装路径>`（要求 >= 1.23）
-- Node：`<版本 / 安装路径>`（要求 >= 20，前端用 Vite 6）
+- Go：`<版本 / 安装路径>`（后端 1.23+，可选 bugctl 1.24+）
+- Node：`<版本 / 安装路径>`（建议 22，前端用 Vite 6）
 - Python：`<版本 / 路径>`（跑 `scripts/` 下的自检与指针同步脚本）
+- 可选的协作入口与角色偏好：`<当前 IDE / 可用的独立评审入口>`。写明适用范围，授权以用户指示为准。
+- 项目缺陷入口：`<已有跟踪系统或本地 bugctl>`。使用 [bugctl](tools/bugctl/README.md) 时记录项目短码、可执行文件与数据库的绝对路径，供各工作树和工具复用。
 
 ## 本机数据库
 
-- 本机 PostgreSQL 连接串（仅供自己开发用，不要指向共享/生产库）：
-  `postgres://postgres:postgres@localhost:5432/app?sslmode=disable`
+- 开发库变量 `APP_DATABASE_URL` 和 `APP_TIMESERIES_URL`。本机口令用 `PGPASSWORD` 注入。示例
+  `postgres://postgres@localhost:5432/app?sslmode=disable` 和 `postgres://postgres@localhost:5432/app_timeseries?sslmode=disable`
 - 集成测试会清空 `public` schema，`TEST_DATABASE_URL`（业务库）与 `TEST_TIMESERIES_URL`（TimescaleDB 时序库）必须指向专用测试库（不要复用开发库）：
-  `postgres://postgres:postgres@localhost:5432/app_test?sslmode=disable`
-  `postgres://postgres:postgres@localhost:5432/app_timeseries_test?sslmode=disable`
+  `postgres://postgres@localhost:5432/app_test?sslmode=disable`
+  `postgres://postgres@localhost:5432/app_timeseries_test?sslmode=disable`
 
 ## 本机端口与部署
 

@@ -1,6 +1,6 @@
 # 任务书：产品自有物模型编辑与标准/自定义标识
 
-> 派活方：用户 ｜ 执行方：主线 AI ｜ 分支与工作区：`main / D:\code\go-ai-baseline` ｜ 日期：2026-12-22
+> 派活方：用户 ｜ 执行方：主线 AI ｜ 分支与工作区：`main` / 仓库根目录 ｜ 日期：2026-12-22
 > 当前状态：已完成并验证
 
 ## 1. 开工必读
@@ -56,4 +56,4 @@
 
 - 代码 / 文档改动、更新任务台账、`docs/tasks/product-thing-model-edit/REPORT.md`
 - 工作日志追加 `temp/logs/2026-12-22/OpenCode.md`
-- 提交并推送到 `https://github.com/kingstarer/go-ai-baseline`
+- 提交并推送到本仓库登记的远端

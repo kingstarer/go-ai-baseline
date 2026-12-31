@@ -28,7 +28,7 @@ python ai/skills/zip-pack/zip_pack.py <输出.zip> <路径1> [路径2...] [--roo
 
 - 脚本以 `'w'` 模式直接写输出文件，不调用删除命令；跨盘输出同样可用。
 - 路径含空格或中文时正常，不需要额外转义。
-- 脚本由系统原生 Python 执行（不是 Git Bash 自带环境）。**不要把 Git Bash 风格路径（`/c/Users/...`）传给脚本**：Windows Python 会把 `/c/...` 当相对路径拼到当前盘符下（写到 `D:\c\Users\...`）。输出到项目外目录时用完整 Windows 路径，如 `C:/Users/<user>/Desktop/out.zip`。
+- Windows 上用系统原生 Python 执行，输出到仓库外时传入系统能解析的绝对路径。Git Bash 可先用 `cygpath -w` 转换路径。
 
 ## 验证
 

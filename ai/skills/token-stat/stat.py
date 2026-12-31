@@ -14,7 +14,7 @@ PROJECTS = os.path.join(os.path.expanduser("~"), ".claude", "projects")
 
 
 def cwd_slug():
-    """Claude Code 把 cwd 的非字母数字替换成 '-' 作为项目目录名，如 D:\\code\\app -> D--code-app。"""
+    """Claude Code 把 cwd 的非字母数字替换成 '-' 作为项目目录名。"""
     return re.sub(r"[^A-Za-z0-9]", "-", os.getcwd())
 
 

@@ -3,7 +3,7 @@
 """仓库自检：开源基线在提交/发布前必须干净且自洽。
 
 检查项：
-  1. 敏感词：内网 IP 与额外敏感词（可选环境变量 AI_ASSET_FORBIDDEN_WORDS，逗号分隔）不得出现在仓库文本里（本脚本自身除外）。
+  1. 脱敏：检查内网地址、个人路径、凭据及额外敏感词（AI_ASSET_FORBIDDEN_WORDS，逗号分隔）。
   2. 技能：ai/skills/<name>/SKILL.md 必须有 frontmatter 的 name + description，name 与目录一致。
   3. 技能指针：.claude/.agents/.codebuddy/.qoder/.workbuddy 下的指针与 ai/skills 同步。
   4. 知识卡：ai/knowledge/INDEX.md 登记的卡片与目录内 *.md 一一对应。
@@ -15,6 +15,7 @@
 """
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,15 +23,22 @@ from sync_skill_pointers import TOOL_DIRS, load_skills, pointer_text  # noqa: E4
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_DIRS = {".git", "node_modules", "dist", "__pycache__", "temp", ".idea", ".vscode"}
-TEXT_EXTS = {".md", ".txt", ".py", ".sh", ".ps1", ".yml", ".yaml", ".json", ".ts", ".vue",
-             ".go", ".mod", ".sql", ".html", ".css", ".example", ".conf"}
 # 内网 IPv4 固定扫描；项目专有敏感词放环境变量，避免把内部词写进公开仓库。
 PRIVATE_IP_RE = re.compile(
     r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"
 )
 EXTRA_WORDS = [w.strip() for w in os.environ.get("AI_ASSET_FORBIDDEN_WORDS", "").split(",") if w.strip()]
-FORBIDDEN_RE = [PRIVATE_IP_RE] + [re.compile(re.escape(w), re.IGNORECASE) for w in EXTRA_WORDS]
-SELF = os.path.relpath(os.path.abspath(__file__), ROOT).replace("\\", "/")
+FORBIDDEN_RE = [
+    ("内网地址", PRIVATE_IP_RE),
+    ("本机目录", re.compile(r"(?i)(?:[a-z]:[\\/]+(?:users|code|worktrees?|documents and settings)[\\/]+|/(?:home|Users)/[\w.-]+/)")),
+    ("含口令的连接串", re.compile(r"(?i)\b[a-z][\w+.-]*://[^/\s:@]+:[^/\s@]+@")),
+    ("私钥", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
+    ("令牌", re.compile(r"\b(?:gh[pousr]_|github_pat_|sk-|Bearer\s+)[a-zA-Z0-9_.-]{16,}")),
+    ("明文凭据", re.compile(r'''(?i)\b(?:\w+_)?(?:password|passwd|token|secret)["']?\s*[:=]\s*["'][a-z0-9+/_-]{6,}["']''')),
+    ("明文配置", re.compile(r"(?i)^\s*(?:export\s+)?(?:\w+_)?(?:password|passwd|token|secret)\s*[:=]\s*[a-z0-9+/_-]{6,}\s*$")),
+    ("邮箱", re.compile(r"(?i)\b[\w.%+-]+@(?![\w.-]+\.invalid\b|example\.(?:com|net|org)\b)[\w.-]+\.[a-z]{2,}\b")),
+]
+FORBIDDEN_RE.extend(("自定义敏感词", re.compile(re.escape(w), re.I)) for w in EXTRA_WORDS)
 
 errors = []
 oks = []
@@ -45,10 +53,23 @@ def err(msg):
 
 
 def walk_files():
+    # 包含未跟踪源码，也覆盖已跟踪但后来被忽略的文件。源码归档可以脱离 Git 自检。
+    if os.path.exists(os.path.join(ROOT, ".git")):
+        names = subprocess.check_output(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT
+        )
+        for entry in names.decode("utf-8").split(chr(0)):
+            path = os.path.join(ROOT, entry)
+            if entry and os.path.isfile(path):
+                yield path
+        return
     for base, dirs, files in os.walk(ROOT):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         for name in files:
-            yield os.path.join(base, name)
+            path = os.path.join(base, name)
+            if name in (".env", "AGENTS.local.md") or rel(path).startswith("tools/bugctl/data/"):
+                continue
+            yield path
 
 
 def rel(path):
@@ -59,21 +80,20 @@ def check_forbidden():
     hits = 0
     for path in walk_files():
         r = rel(path)
-        if r == SELF:
-            continue
-        ext = os.path.splitext(path)[1].lower()
-        if ext and ext not in TEXT_EXTS:
-            continue
         try:
             with open(path, encoding="utf-8") as f:
                 lines = f.read().splitlines()
-        except (UnicodeDecodeError, OSError):
+        except UnicodeDecodeError:
+            continue  # 仅检查 UTF-8 文本。
+        except OSError:
+            err("%s 无法读取" % r)
             continue
         for i, ln in enumerate(lines):
-            for pattern in FORBIDDEN_RE:
-                m = pattern.search(ln)
-                if m:
-                    err("%s:%d 出现敏感词 %r" % (r, i + 1, m.group(0)))
+            for category, pattern in FORBIDDEN_RE:
+                if category == "明文配置" and not path.endswith((".yaml", ".yml", ".ini", ".conf", ".example", ".env", ".sh")):
+                    continue
+                if pattern.search(ln):
+                    err("%s:%d 疑似%s" % (r, i + 1, category))
                     hits += 1
     if hits == 0:
         ok("敏感词扫描通过")
@@ -240,6 +260,10 @@ def check_adr():
 
 def main():
     check_forbidden()
+    if errors:
+        for message in errors:
+            print("[FAIL] " + message)
+        return 1  # 在链接等检查回显原文前停止。
     check_skills()
     check_knowledge()
     check_links()
