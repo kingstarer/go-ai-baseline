@@ -32,28 +32,28 @@ func TestSnapshotTemplateIDAndOrigins(t *testing.T) {
 		}
 	}
 
-	// 旧快照缺少 templateId/origin 时按标准项处理。
-	legacy := snap
-	legacy.TemplateID = ""
-	for i := range legacy.Modules {
-		legacy.Modules[i].Origin = ""
-		clearFunctionOrigins(&legacy.Modules[i])
-	}
-	legacyRaw, err := json.Marshal(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacyParsed, err := ParseSnapshot(legacyRaw)
-	if err != nil {
-		t.Fatalf("ParseSnapshot legacy: %v", err)
-	}
-	if legacyParsed.TemplateID != "" || legacyParsed.Modules[0].Origin != OriginStandard {
-		t.Fatalf("legacy parsed = %+v", legacyParsed)
-	}
-	for _, fn := range allFunctions(&legacyParsed.Modules[0]) {
-		if fn.Origin != OriginStandard {
-			t.Fatalf("legacy function origin = %q, want standard", fn.Origin)
-		}
+	for _, test := range []struct {
+		name   string
+		mutate func(*Snapshot)
+	}{
+		{"missing template", func(snapshot *Snapshot) { snapshot.TemplateID = "" }},
+		{"missing module origin", func(snapshot *Snapshot) { snapshot.Modules[0].Origin = "" }},
+		{"missing function origin", func(snapshot *Snapshot) { snapshot.Modules[0].Properties[0].Origin = "" }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			broken, err := ParseSnapshot(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			test.mutate(&broken)
+			encoded, err := json.Marshal(broken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ParseSnapshot(encoded); err == nil {
+				t.Fatal("incomplete snapshot accepted")
+			}
+		})
 	}
 
 	// 自定义节点保持 custom，并在 ModelDetail 返回。
@@ -120,12 +120,4 @@ func allFunctions(mod *Definition) []Function {
 	out = append(out, mod.Services...)
 	out = append(out, mod.Events...)
 	return out
-}
-
-func clearFunctionOrigins(mod *Definition) {
-	for _, list := range []*[]Function{&mod.Properties, &mod.Telemetry, &mod.Services, &mod.Events} {
-		for i := range *list {
-			(*list)[i].Origin = ""
-		}
-	}
 }

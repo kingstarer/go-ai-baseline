@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "power_meter",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "电表", "en": "Power meter", "th": "มิเตอร์ไฟฟ้า" },
+  "description": "电表特有项：电压、电流、有功功率、电量",
+  "telemetry": [
+    { "sourceMode": "device_only", "identifier": "voltage", "name": { "zh-CN": "电压", "en": "Voltage", "th": "แรงดันไฟฟ้า" }, "dataType": "double", "specs": { "min": 0, "max": 1000 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "current", "name": { "zh-CN": "电流", "en": "Current", "th": "กระแสไฟฟ้า" }, "dataType": "double", "specs": { "min": 0, "max": 1000 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "active_power", "name": { "zh-CN": "有功功率", "en": "Active power", "th": "กำลังไฟฟ้าจริง" }, "dataType": "double", "specs": { "min": 0 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "energy", "name": { "zh-CN": "电量", "en": "Energy", "th": "พลังงานไฟฟ้า" }, "dataType": "double", "specs": { "min": 0 }, "history": { "mode": 2, "intervalSeconds": 3600 } }
+  ],
+  "services": [],
+  "events": []
+}

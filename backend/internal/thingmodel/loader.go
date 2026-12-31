@@ -329,12 +329,13 @@ func validateModuleFunctions(files []parsedFile, fields map[string]*Field) (map[
 		}
 		contributed := make([]string, 0)
 		for _, category := range categories {
-			for i := range categoryList(pf.def, category) {
-				fn := categoryList(pf.def, category)[i]
+			list := categoryList(pf.def, category)
+			for i, fn := range list {
 				normalized, err := validateFunction(pf.name, pf.def, category, &fn, fields)
 				if err != nil {
 					return nil, nil, err
 				}
+				list[i].AccessMode = normalized.AccessMode
 				fullName := normalized.FullName()
 				if _, dup := functions[fullName]; dup {
 					return nil, nil, fmt.Errorf("%s: module=%s identifier=%s: duplicate function full name %q (identifier must be unique within a module)",
@@ -385,7 +386,7 @@ func validateFunction(fileName string, file *Definition, category string, fn *Fu
 		if !validDataTypes[fn.DataType] {
 			return fail("dataType %q is missing or invalid", fn.DataType)
 		}
-		if fn.Type != "" || fn.Params != nil || fn.CallType != "" {
+		if fn.Type != "" || fn.Params != nil || fn.CallType != "" || fn.Input != nil || fn.Output != nil {
 			return fail("%s cannot carry service or event fields", category)
 		}
 		if fn.SourceMode == "" || !validSourceModes[fn.SourceMode] {
@@ -400,7 +401,23 @@ func validateFunction(fileName string, file *Definition, category string, fn *Fu
 		}
 	}
 
+	accessMode := fn.AccessMode
 	if category == "properties" {
+		if accessMode == "" {
+			accessMode = AccessModeReadOnly
+		}
+		switch accessMode {
+		case AccessModeReadOnly:
+			if fn.WriteMode != "" {
+				return fail("readOnly property cannot carry writeMode")
+			}
+		case AccessModeReadWrite:
+			if fn.ValueSource != ValueSourceDeviceReport || fn.WriteMode != WriteModeDesired {
+				return fail("readWrite property requires device_report and writeMode=desired")
+			}
+		default:
+			return fail("invalid accessMode %q", accessMode)
+		}
 		if fn.ValueSource == "" {
 			return fail("property missing valueSource")
 		}
@@ -419,6 +436,8 @@ func validateFunction(fileName string, file *Definition, category string, fn *Fu
 		}
 	} else if fn.ValueSource != "" || fn.ParamKey != "" {
 		return fail("only properties can carry valueSource/paramKey")
+	} else if fn.AccessMode != "" || fn.WriteMode != "" {
+		return fail("only properties can carry accessMode/writeMode")
 	}
 
 	if category == "telemetry" {
@@ -435,8 +454,10 @@ func validateFunction(fileName string, file *Definition, category string, fn *Fu
 	}
 
 	if category == "services" {
-		if strings.TrimSpace(fn.CallType) == "" {
-			return fail("service missing callType")
+		switch fn.CallType {
+		case "sync", "async":
+		default:
+			return fail("service callType must be sync or async")
 		}
 		if fn.Type != "" || fn.Params != nil {
 			return fail("service cannot carry event fields")
@@ -462,6 +483,7 @@ func validateFunction(fileName string, file *Definition, category string, fn *Fu
 
 	normalized := *fn
 	normalized.Module = &module
+	normalized.AccessMode = accessMode
 	return &normalized, nil
 }
 
@@ -626,9 +648,6 @@ func validateActionCard(fileName, modelID string, card *ActionCard, own map[stri
 		priorities[*action.Priority] = true
 		if action.WaitForSuccess == nil {
 			return fail(action.Key, "action missing waitForSuccess")
-		}
-		if action.Editor != nil && *action.Editor != "programPicker" {
-			return fail(action.Key, "unknown action editor %q", *action.Editor)
 		}
 		if action.ExclusiveGroup != nil && !identifierRe.MatchString(*action.ExclusiveGroup) {
 			return fail(action.Key, "exclusiveGroup naming is invalid")

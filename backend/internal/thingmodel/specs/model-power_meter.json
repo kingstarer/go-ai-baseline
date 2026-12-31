@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "modelId": "power_meter",
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "电表", "en": "Power meter", "th": "มิเตอร์ไฟฟ้า" },
+  "moduleRefs": ["device", "power_meter"]
+}

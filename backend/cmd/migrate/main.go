@@ -13,6 +13,7 @@ import (
 
 	"go-ai-baseline/internal/config"
 	"go-ai-baseline/internal/db"
+	"go-ai-baseline/internal/iot"
 	"go-ai-baseline/internal/migrate"
 )
 
@@ -55,5 +56,13 @@ func run() error {
 		return err
 	}
 	logger.Info("migrations finished", "businessApplied", applied, "timeseriesApplied", tsApplied)
+
+	demoPassword := os.Getenv("APP_DEMO_PASSWORD")
+	if err := iot.BootstrapAccounts(ctx, pool, os.Getenv("APP_ADMIN_USERNAME"), os.Getenv("APP_ADMIN_PASSWORD"), demoPassword); err != nil {
+		return err
+	}
+	if demoPassword != "" {
+		return seedDemo(ctx, pool, tsPool)
+	}
 	return nil
 }

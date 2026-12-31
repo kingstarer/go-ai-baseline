@@ -91,6 +91,13 @@ const (
 	ValueSourceProductParams  = "product_params"
 )
 
+// 属性访问方式和写入方式。
+const (
+	AccessModeReadOnly  = "readOnly"
+	AccessModeReadWrite = "readWrite"
+	WriteModeDesired    = "desired"
+)
+
 // 状态来源。
 const (
 	SourceModeDeviceOnly = "device_only"
@@ -117,6 +124,8 @@ type Function struct {
 	Specs       *Specs     `json:"specs,omitempty"`
 	History     *History   `json:"history,omitempty"`
 	ValueSource string     `json:"valueSource,omitempty"`
+	AccessMode  string     `json:"accessMode,omitempty"`
+	WriteMode   string     `json:"writeMode,omitempty"`
 	ParamKey    string     `json:"paramKey,omitempty"`
 	CallType    string     `json:"callType,omitempty"`
 	Type        string     `json:"type,omitempty"`
@@ -179,7 +188,6 @@ type ActionDef struct {
 	Service        string         `json:"service"`
 	Priority       *int           `json:"priority"`
 	WaitForSuccess *bool          `json:"waitForSuccess"`
-	Editor         *string        `json:"editor,omitempty"`
 	ExclusiveGroup *string        `json:"exclusiveGroup,omitempty"`
 	Preset         map[string]any `json:"preset,omitempty"`
 }

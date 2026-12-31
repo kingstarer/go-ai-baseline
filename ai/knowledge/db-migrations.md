@@ -6,7 +6,7 @@
 
 - 两套独立迁移：业务库 `sql/`（`RunBusiness` / `VerifyBusiness`）与时序库 `timeseries/`（`RunTimeseries` / `VerifyTimeseries`），各自有自己的 `schema_migrations`、乱序校验与拒绝覆盖已有表检查；时间顺序是先业务后时序。
 - `cmd/migrate` 独立执行两库迁移并输出 `businessApplied` / `timeseriesApplied`；`cmd/server` 启动**不迁移**，只做 `migrate.VerifyBusiness` 与 `migrate.VerifyTimeseries`：版本落后、校验和不符、缺少嵌入脚本都会让启动失败并提示先跑迁移。
-- 容器：compose 的 `migrate` 服务（一次性）在 `server` 之前完成；也可 `./deploy/install.sh migrate`。
+- 容器：compose 的 `migrate` 服务（一次性）在 `server` 之前完成；也可 `bash deploy/install.sh migrate`。
 - 本地：`cd backend && APP_DATABASE_URL=... APP_TIMESERIES_URL=... go run ./cmd/migrate`。
 
 ## 脚本与记录表
@@ -38,7 +38,7 @@
 1. 先取号：`python scripts/migration_number.py next --task <任务>`。
 2. 按库在 `sql/`（业务表）或 `timeseries/`（时序超表）新建 `V{取到的号}__描述.sql`；**不改旧文件**；建好后 `set <V...> --status 已建脚本`。
 3. 脚本只做该迁移需要的变更；种子数据只 `INSERT ... ON CONFLICT DO NOTHING`，不对已有行 UPDATE/DELETE。
-4. 破坏性变更（删列、改类型、收紧约束）分两步：先发兼容版本，再发清理脚本。
+4. 已发布且需升级的库做破坏性变更（删列、改类型、收紧约束）分两步：先发兼容版本，再发清理脚本。
 5. 跑 `go test ./internal/migrate/`（命名/排序/校验逻辑）；有 PG 时设 `TEST_DATABASE_URL`（业务）与 `TEST_TIMESERIES_URL`（TimescaleDB 时序，需要时）跑集成测试或用 `go run ./cmd/migrate` 验证真实执行。
 6. 合入前 `python scripts/migration_number.py check <V...>`，不通过就 `renumber` 改大；合入后 `set <V...> --status 已合入`。
 7. 不写 down 脚本；回滚靠恢复备份。
@@ -47,3 +47,9 @@
 
 - `internal/migrate/migrate_test.go`：版本解析、排序、`plan()` 的校验/乱序/缺脚本等纯逻辑。
 - `internal/migrate/integration_test.go`、`internal/iot/store_pg_integration_test.go`：业务库侧设 `TEST_DATABASE_URL`、时序库侧设 `TEST_TIMESERIES_URL` 才跑（会清空两个库的 `public` schema，只指向专用测试库；`iot` 集成测试两者都需要），CI 用 postgres 与 timescaledb 两个 service 执行。
+
+## 空库首装和中断恢复
+
+首装依次应用 4 份业务脚本、2 份时序脚本。业务已成功而第二库失败时，先检查时序库扩展、已有对象和迁移表。启动校验将拒绝未完成的版本。排除实际阻因后重跑迁移，业务已完成时只补时序脚本。实库验证见 `TestIntegrationTwoDatabaseMigrationRecovery`。只在专用测试库构造占表场景。
+
+TimescaleDB 2.32.3 已启用列存的超表直接增加无缺省的必填列会遇到 `0A000`。本基线在[时序迁移](../../backend/internal/migrate/timeseries/V20261231_02__tenant_history.sql)对空表先移除压缩策略并关闭压缩，补列和趋势索引后按新分段键重建策略。该脚本按空库设计。

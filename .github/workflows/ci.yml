@@ -29,10 +29,10 @@ jobs:
         image: postgres:16-alpine
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: "${{ github.run_id }}-${{ github.run_attempt }}"
           POSTGRES_DB: app
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -U postgres -d app"
           --health-interval 5s
@@ -42,20 +42,21 @@ jobs:
         image: timescale/timescaledb:2.32.3-pg18
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: "${{ github.run_id }}-${{ github.run_attempt }}"
           POSTGRES_DB: app_timeseries
         ports:
-          - 5433:5432
+          - 127.0.0.1:5433:5432
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d app_timeseries"
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
     env:
-      APP_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app?sslmode=disable
-      APP_TIMESERIES_URL: postgres://postgres:postgres@localhost:5433/app_timeseries?sslmode=disable
-      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/app_test?sslmode=disable
-      TEST_TIMESERIES_URL: postgres://postgres:postgres@localhost:5433/app_timeseries_test?sslmode=disable
+      PGPASSWORD: "${{ github.run_id }}-${{ github.run_attempt }}"
+      APP_DATABASE_URL: postgres://postgres@localhost:5432/app?sslmode=disable
+      APP_TIMESERIES_URL: postgres://postgres@localhost:5433/app_timeseries?sslmode=disable
+      TEST_DATABASE_URL: postgres://postgres@localhost:5432/app_test?sslmode=disable
+      TEST_TIMESERIES_URL: postgres://postgres@localhost:5433/app_timeseries_test?sslmode=disable
     defaults:
       run:
         working-directory: backend
@@ -75,12 +76,17 @@ jobs:
           docker exec ${{ job.services.timescaledb.id }} createdb -U postgres app_timeseries_test
       - name: test（含真实 PG 与 TimescaleDB 集成测试）
         run: go test -race -p 1 ./...
+      - name: 生成本轮演示口令
+        run: |
+          demo_password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')
+          echo "::add-mask::$demo_password"
+          echo "APP_DEMO_PASSWORD=$demo_password" >> "$GITHUB_ENV"
       - name: migrate
         run: go run ./cmd/migrate
       - name: 启动服务并跑冒烟
         run: |
           go build -o /tmp/server ./cmd/server
-          /tmp/server > /tmp/server.log 2>&1 &
+          env -u APP_DEMO_PASSWORD /tmp/server > /tmp/server.log 2>&1 &
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8080/healthz >/dev/null 2>&1; then break; fi
             sleep 1
@@ -102,4 +108,23 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
+      - run: node --test tests/http.test.mjs
       - run: npm run build
+
+  bugctl:
+    name: 本地缺陷工具
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/bugctl
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/bugctl/go.mod
+          cache-dependency-path: tools/bugctl/go.sum
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build .
+      - run: python3 tests/blackbox.py ./bugctl

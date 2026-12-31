@@ -8,7 +8,7 @@ Vue 3.5 + vue-router 4 + Vite 6 + TypeScript 5.7（strict），无状态管理�
 
 | 路径 | 内容 |
 |---|---|
-| `src/main.ts` | router：`/`→`/devices`、`/products`、`/devices`、`/devices/:id`、`/thing-models` |
+| `src/main.ts` | router 与会话守卫，`/login` 登录，`/`→`/devices`、`/products`、`/devices`、`/devices/:id`、`/thing-models` |
 | `src/App.vue` | 顶部导航（设备 / 产品 / 物模型）+ `RouterView` |
 | `src/api/http.ts` | `apiFetch<T>`：非 2xx 取后端 `error.message` 抛 Error；204 返回 undefined |
 | `src/api/iot.ts` | 接口类型与 `iotApi.*` 调用封装（前缀 `/api/v1`） |
@@ -20,13 +20,16 @@ Vue 3.5 + vue-router 4 + Vite 6 + TypeScript 5.7（strict），无状态管理�
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev      # http://localhost:5173
 npm run lint     # eslint .
+node --test tests/http.test.mjs
 npm run build    # vue-tsc --noEmit && vite build
 ```
 
 ## 约束
+
+- 登录、会话与权限取自 `src/api/auth.ts`。控制入口按接口故障原因、设备能力和权限展示。分开标识受理、执行和实际回读。手工录入仅供手工型设备使用。
 
 - 所有后端调用走 `src/api/`，页面里不裸写 `fetch`；不要硬编码后端地址（走代理）。
 - 改页面后至少跑 `npm run lint` 和 `npm run build`；类型错误会阻止构建。

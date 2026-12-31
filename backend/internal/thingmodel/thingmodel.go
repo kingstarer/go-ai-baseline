@@ -31,11 +31,19 @@ func (v I18n) Text(lang string) string {
 	return v["zh-CN"]
 }
 
+// TelemetryFormat 只保留解读同一测点历史所需的类型和单位。
+type TelemetryFormat struct {
+	DataType string `json:"dataType"`
+	Unit     string `json:"unit,omitempty"`
+}
+
 // Snapshot 是产品自有物模型的存储形态：基线模板 ID + 模型定义 + 它引用的模块定义。
 type Snapshot struct {
-	TemplateID string       `json:"templateId,omitempty"`
-	Model      Definition   `json:"model"`
-	Modules    []Definition `json:"modules"`
+	// 仅用于恢复后重建已观测的遥测项，不参与当前模型展开。
+	RetainedTelemetry map[string]TelemetryFormat `json:"retainedTelemetry,omitempty"`
+	TemplateID        string                     `json:"templateId"`
+	Model             Definition                 `json:"model"`
+	Modules           []Definition               `json:"modules"`
 }
 
 // LoadEmbedded 加载内置 specs 下的物模型定义。
@@ -146,8 +154,7 @@ func markFunctionsStandard(fns []Function) []Function {
 	return out
 }
 
-// ParseSnapshot 严格解析产品自有物模型快照并规范化 origin：
-// 缺省 origin 视为 standard，只接受 standard / custom；model 本身不能携带 origin。
+// ParseSnapshot 严格解析产品快照，要求声明基线模板及模块和功能来源。
 func ParseSnapshot(data []byte) (Snapshot, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -158,6 +165,9 @@ func ParseSnapshot(data []byte) (Snapshot, error) {
 	if snap.Model.ModelID == "" || snap.Model.ModuleID != "" {
 		return Snapshot{}, errors.New("snapshot model must define modelId only")
 	}
+	if strings.TrimSpace(snap.TemplateID) == "" {
+		return Snapshot{}, errors.New("snapshot templateId is required")
+	}
 	if snap.Model.Origin != "" {
 		return Snapshot{}, errors.New("snapshot model cannot define origin")
 	}
@@ -166,18 +176,12 @@ func ParseSnapshot(data []byte) (Snapshot, error) {
 		if mod.ModuleID == "" || mod.ModelID != "" {
 			return Snapshot{}, fmt.Errorf("snapshot module[%d] must define moduleId only", i)
 		}
-		if mod.Origin == "" {
-			mod.Origin = OriginStandard
-		}
 		if mod.Origin != OriginStandard && mod.Origin != OriginCustom {
 			return Snapshot{}, fmt.Errorf("snapshot module=%s: invalid origin %q", mod.ModuleID, mod.Origin)
 		}
 		for _, category := range categories {
 			list := categoryList(mod, category)
 			for j := range list {
-				if list[j].Origin == "" {
-					list[j].Origin = OriginStandard
-				}
 				if list[j].Origin != OriginStandard && list[j].Origin != OriginCustom {
 					return Snapshot{}, fmt.Errorf("snapshot module=%s %s=%s: invalid origin %q",
 						mod.ModuleID, category, list[j].Identifier, list[j].Origin)

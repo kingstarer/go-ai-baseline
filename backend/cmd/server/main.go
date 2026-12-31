@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"go-ai-baseline/internal/access"
 	"go-ai-baseline/internal/config"
 	"go-ai-baseline/internal/db"
 	"go-ai-baseline/internal/httpapi"
@@ -63,7 +64,12 @@ func run() error {
 	}
 	logger.Info("database schemas are up to date")
 
+	adapters, err := access.NewRegistry(access.NewSimA(), access.NewSimB())
+	if err != nil {
+		return err
+	}
 	svc := iot.NewService(iot.NewPostgresStore(pool), iot.NewTimeseriesPG(tsPool), registry)
+	svc.SetAdapters(adapters)
 	defer svc.Close()
 	handler := httpapi.New(httpapi.Deps{
 		Iot:         svc,

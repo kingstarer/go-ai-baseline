@@ -18,6 +18,7 @@ const (
 )
 
 type historyKey struct {
+	TenantID       int64
 	Did            int64
 	ModuleInstance string
 	Identifier     string
@@ -72,7 +73,7 @@ func (w *historyWriter) enqueue(rows []TelemetryHistoryRow) {
 		suppressed, shouldLog := w.takeLogLocked(now)
 		w.mu.Unlock()
 		if shouldLog {
-			w.logger.Error("telemetry history queue full; dropping batch", "rows", len(rows), "suppressed", suppressed)
+			w.logDropped("telemetry history queue full; dropping batch", rows, nil, suppressed)
 		}
 		return
 	}
@@ -110,7 +111,11 @@ func (w *historyWriter) writeBatch(batch []TelemetryHistoryRow) {
 	now := time.Now()
 	w.mu.Lock()
 	if now.Before(w.openUntil) {
+		suppressed, shouldLog := w.takeLogLocked(now)
 		w.mu.Unlock()
+		if shouldLog {
+			w.logDropped("telemetry history circuit open; dropping batch", batch, nil, suppressed)
+		}
 		return
 	}
 	last := make(map[historyKey]time.Time, len(w.lastWritten))
@@ -125,7 +130,7 @@ func (w *historyWriter) writeBatch(batch []TelemetryHistoryRow) {
 		case thingmodel.HistoryModeOnChange:
 			rows = append(rows, row)
 		case thingmodel.HistoryModeInterval:
-			key := historyKey{Did: row.Did, ModuleInstance: row.ModuleInstance, Identifier: row.Identifier}
+			key := historyKey{TenantID: row.TenantID, Did: row.Did, ModuleInstance: row.ModuleInstance, Identifier: row.Identifier}
 			if prev, ok := last[key]; ok {
 				// observed_at 倒退不写；未满节流间隔不写。
 				if !row.ObservedAt.After(prev) || row.ObservedAt.Sub(prev) < row.History.Interval {
@@ -151,8 +156,7 @@ func (w *historyWriter) writeBatch(batch []TelemetryHistoryRow) {
 		suppressed, shouldLog := w.takeLogLocked(time.Now())
 		w.mu.Unlock()
 		if shouldLog {
-			w.logger.Error("telemetry history write failed; batch dropped",
-				"err", err, "rows", len(rows), "suppressed", suppressed)
+			w.logDropped("telemetry history write failed; batch dropped", rows, err, suppressed)
 		}
 		return
 	}
@@ -164,12 +168,43 @@ func (w *historyWriter) writeBatch(batch []TelemetryHistoryRow) {
 		if row.History.Mode != thingmodel.HistoryModeInterval {
 			continue
 		}
-		key := historyKey{Did: row.Did, ModuleInstance: row.ModuleInstance, Identifier: row.Identifier}
+		key := historyKey{TenantID: row.TenantID, Did: row.Did, ModuleInstance: row.ModuleInstance, Identifier: row.Identifier}
 		if prev, ok := w.lastWritten[key]; !ok || row.ObservedAt.After(prev) {
 			w.lastWritten[key] = row.ObservedAt
 		}
 	}
 	w.mu.Unlock()
+}
+
+type historyGap struct {
+	TenantID int64
+	DID      int64
+	From     time.Time
+	To       time.Time
+	Rows     int
+}
+
+func (w *historyWriter) logDropped(message string, rows []TelemetryHistoryRow, err error, suppressed int) {
+	byDevice := make(map[[2]int64]int)
+	gaps := []historyGap{}
+	for _, row := range rows {
+		key := [2]int64{row.TenantID, row.Did}
+		idx, ok := byDevice[key]
+		if !ok {
+			byDevice[key] = len(gaps)
+			gaps = append(gaps, historyGap{TenantID: row.TenantID, DID: row.Did, From: row.ObservedAt, To: row.ObservedAt, Rows: 1})
+			continue
+		}
+		gap := &gaps[idx]
+		gap.Rows++
+		if row.ObservedAt.Before(gap.From) {
+			gap.From = row.ObservedAt
+		}
+		if row.ObservedAt.After(gap.To) {
+			gap.To = row.ObservedAt
+		}
+	}
+	w.logger.Error(message, "err", err, "gaps", gaps, "suppressed", suppressed)
 }
 
 func (w *historyWriter) appendWithRetry(rows []TelemetryHistoryRow) error {

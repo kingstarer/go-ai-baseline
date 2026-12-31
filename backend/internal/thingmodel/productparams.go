@@ -24,11 +24,11 @@ func (r *Registry) ValidateProductParams(modelID string, input map[string]any) (
 	supplied := 0
 	for _, def := range defs {
 		raw, has := input[def.Key]
-		var value any
+		value := raw
 		if has {
 			supplied++
-			value = raw
-		} else if def.Required {
+		}
+		if value == nil && def.Required {
 			if len(def.Default) == 0 || string(bytes.TrimSpace(def.Default)) == "null" {
 				return nil, fmt.Errorf("missing required product param: %s", def.Key)
 			}

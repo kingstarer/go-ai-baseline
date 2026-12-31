@@ -1,7 +1,6 @@
 package iot
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 
@@ -47,9 +46,9 @@ func findFunctionDetail(detail thingmodel.ModelDetail, moduleID, kind, identifie
 
 func TestThingModelEditRenameAddAndReset(t *testing.T) {
 	svc, _, _ := newTestServiceWithTS(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-edit", Name: "可编辑传感", TemplateID: "env_sensor"})
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-edit", Name: "可编辑传感", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
@@ -221,43 +220,6 @@ func TestThingModelEditRenameAddAndReset(t *testing.T) {
 		ModuleInstance: "custom_sensor", Identifier: "voltage", Value: json.Number("12.5"),
 	}}); errorCode(err) != CodeUnknownTelemetry {
 		t.Fatalf("report custom telemetry after reset error = %v, want unknown_telemetry", err)
-	}
-}
-
-func TestThingModelResetMatchesLegacySnapshotWithoutTemplateID(t *testing.T) {
-	svc, store, _ := newTestServiceWithTS(t)
-	ctx := context.Background()
-
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-legacy", Name: "旧快照", TemplateID: "env_sensor"})
-	if err != nil {
-		t.Fatalf("CreateProduct: %v", err)
-	}
-	raw := store.models[product.ID]
-	snap, err := thingmodel.ParseSnapshot(raw)
-	if err != nil {
-		t.Fatalf("ParseSnapshot: %v", err)
-	}
-	snap.TemplateID = ""
-	for i := range snap.Modules {
-		snap.Modules[i].Origin = ""
-		for _, list := range []*[]thingmodel.Function{&snap.Modules[i].Properties, &snap.Modules[i].Telemetry, &snap.Modules[i].Services, &snap.Modules[i].Events} {
-			for j := range *list {
-				(*list)[j].Origin = ""
-			}
-		}
-	}
-	legacy, err := json.Marshal(snap)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.models[product.ID] = legacy
-
-	detail, err := svc.ResetThingModel(ctx, product.ID)
-	if err != nil {
-		t.Fatalf("ResetThingModel legacy: %v", err)
-	}
-	if fn := findFunctionDetail(detail, "env_sensor", "telemetry", "temperature"); fn == nil || fn.Origin != thingmodel.OriginStandard {
-		t.Fatalf("reset legacy detail = %+v", fn)
 	}
 }
 

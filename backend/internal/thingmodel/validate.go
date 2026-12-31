@@ -19,6 +19,15 @@ func (r *Registry) ValidateTelemetryValue(fn *Function, value any) error {
 	return r.validateValue(fn.DataType, fn.Specs, value)
 }
 
+// ValidateFieldValue 按全局字段定义（类型、specs、枚举）校验服务入参或事件参数值。
+func (r *Registry) ValidateFieldValue(fieldKey string, value any) error {
+	field, ok := r.fields[fieldKey]
+	if !ok {
+		return fmt.Errorf("field %q is not declared", fieldKey)
+	}
+	return r.validateValue(field.DataType, field.Specs, value)
+}
+
 func (r *Registry) validateValue(dataType string, specs *Specs, value any) error {
 	switch dataType {
 	case "bool":

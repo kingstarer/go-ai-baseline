@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { hasPermission } from '../api/auth'
+import { propertySource } from '../runtimeLabels'
 import {
   iotApi,
   type FunctionSpec,
@@ -15,6 +17,8 @@ import {
 } from '../api/iot'
 
 const route = useRoute()
+const canMaintain = computed(() => hasPermission('iot:write'))
+let detailRequest = 0
 const products = ref<Product[]>([])
 const selectedId = ref<number | null>(null)
 const detail = ref<ThingModelDetail | null>(null)
@@ -54,6 +58,7 @@ const fnForm = reactive({
   unit: '',
   sourceMode: 'device_only',
   valueSource: 'device_report',
+  accessMode: 'readOnly' as 'readOnly' | 'readWrite',
   paramKey: '',
   specsJson: '',
   historyMode: 0,
@@ -90,8 +95,8 @@ function instanceText(rule?: InstanceRule) {
 }
 
 function sourceText(fn: FunctionSpec) {
-  if (!fn.valueSource) return '—'
-  return fn.paramKey ? `${fn.valueSource}（${fn.paramKey}）` : fn.valueSource
+  const source = propertySource(fn.valueSource)
+  return fn.paramKey ? source + '（' + fn.paramKey + '）' : source
 }
 
 function refsText(refs?: { ref: string; required?: boolean }[]) {
@@ -145,29 +150,33 @@ function parseRefs(raw: string): ParamRef[] | undefined {
 }
 
 async function loadDetail() {
+  const request = ++detailRequest
   if (selectedId.value === null) {
     detail.value = null
+    loading.value = false
     return
   }
+  detail.value = null
   loading.value = true
   error.value = ''
   notice.value = ''
   activePanel.value = null
   try {
     const res = await iotApi.getProductThingModel(selectedId.value)
-    detail.value = res.model
+    if (detailRequest === request) detail.value = res.model
   } catch (e) {
+    if (detailRequest !== request) return
     detail.value = null
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
-    loading.value = false
+    if (detailRequest === request) loading.value = false
   }
 }
 
 async function loadProducts() {
   try {
     const res = await iotApi.listProducts()
-    products.value = res.products
+    products.value = res.products ?? []
     const queryId = typeof route.query.product === 'string' ? Number(route.query.product) : NaN
     if (selectedId.value === null || !products.value.some((p) => p.id === selectedId.value)) {
       if (products.value.some((p) => p.id === queryId)) {
@@ -220,6 +229,7 @@ function startAddFunction() {
   fnForm.unit = ''
   fnForm.sourceMode = 'device_only'
   fnForm.valueSource = 'device_report'
+  fnForm.accessMode = 'readOnly'
   fnForm.paramKey = ''
   fnForm.specsJson = ''
   fnForm.historyMode = 0
@@ -235,11 +245,12 @@ function startAddFunction() {
 }
 
 async function submitEdit(body: ThingModelEditInput, success: string) {
+  if (!canMaintain.value || busy.value || selectedId.value === null) return
   busy.value = true
   error.value = ''
   notice.value = ''
   try {
-    const res = await iotApi.editProductThingModel(selectedId.value as number, body)
+    const res = await iotApi.editProductThingModel(selectedId.value, body)
     detail.value = res.model
     activePanel.value = null
     notice.value = success
@@ -324,6 +335,8 @@ async function submitAddFunction() {
       body.specs = parseSpecs(fnForm.specsJson)
       if (fnForm.kind === 'property') {
         body.valueSource = fnForm.valueSource
+        body.accessMode = fnForm.valueSource === 'device_report' ? fnForm.accessMode : 'readOnly'
+        if (body.accessMode === 'readWrite') body.writeMode = 'desired'
         if (fnForm.valueSource === 'product_params') body.paramKey = fnForm.paramKey.trim()
       } else {
         body.history = { mode: Number(fnForm.historyMode) }
@@ -345,12 +358,13 @@ async function submitAddFunction() {
 }
 
 async function resetModel() {
+  if (!canMaintain.value || busy.value || selectedId.value === null) return
   if (!window.confirm('确认恢复为标准模板？产品自定义的模块、功能与改名都会清除。')) return
   busy.value = true
   error.value = ''
   notice.value = ''
   try {
-    const res = await iotApi.resetProductThingModel(selectedId.value as number)
+    const res = await iotApi.resetProductThingModel(selectedId.value)
     detail.value = res.model
     activePanel.value = null
     notice.value = '已恢复标准模板'
@@ -363,17 +377,14 @@ async function resetModel() {
 
 watch(selectedId, loadDetail)
 
-onMounted(async () => {
-  await loadProducts()
-  await loadDetail()
-})
+onMounted(loadProducts)
 </script>
 
 <template>
   <section class="panel">
     <h1>物模型</h1>
     <p class="hint">
-      产品与物模型一对一：每个产品拥有自己的物模型（创建时从内置模板复制），产品编码即物模型 ID。这里查看并编辑所选产品的模块、属性、遥测、服务与事件定义。
+      产品拥有独立的物模型快照。设备按模块实例读写属性、采集遥测并调用服务。
     </p>
     <p class="hint origin-legend">
       <span class="origin-badge origin-standard">标准</span> 来自内置标准模板，标识符不可改，可改显示名称；
@@ -383,16 +394,17 @@ onMounted(async () => {
     <div class="form-row">
       <label class="field">
         <span>选择产品</span>
-        <select v-model="selectedId">
+        <select v-model="selectedId" :disabled="busy">
           <option v-for="p in products" :key="p.id" :value="p.id">{{ p.name }}（{{ p.code }}）</option>
         </select>
       </label>
-      <button type="button" :disabled="busy || !detail" @click="startAddModule">新增模块</button>
-      <button type="button" :disabled="busy || !detail" @click="startAddFunction">新增功能</button>
-      <button type="button" class="danger" :disabled="busy || !detail" @click="resetModel">恢复标准模板</button>
+      <button v-if="canMaintain" type="button" :disabled="busy || !detail" @click="startAddModule">新增模块</button>
+      <button v-if="canMaintain" type="button" :disabled="busy || !detail" @click="startAddFunction">新增功能</button>
+      <button v-if="canMaintain" type="button" class="danger" :disabled="busy || !detail" @click="resetModel">恢复标准模板</button>
     </div>
 
-    <p v-if="error" class="error">{{ error }}</p>
+    <p v-if="!canMaintain" class="hint">当前账号可查阅物模型，模板恢复及功能编辑由租户管理员维护。</p>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="notice" class="notice">{{ notice }}</p>
     <p v-if="loading" class="muted">加载中…</p>
     <p v-else-if="products.length === 0" class="muted">暂无产品，请先到「产品」页创建。</p>
@@ -400,7 +412,7 @@ onMounted(async () => {
     <template v-if="detail">
       <h2>{{ selectedProduct?.name || label(detail.name) }} 的物模型（{{ detail.id }}）</h2>
       <p class="hint">
-        来源模板：{{ label(detail.name) }} · 版本 {{ detail.revision }}<template v-if="detail.description"> · {{ detail.description }}</template>
+        来源模板：{{ detail.templateId || label(detail.name) }} · 版本 {{ detail.revision }}<template v-if="detail.description"> · {{ detail.description }}</template>
       </p>
 
       <div v-if="activePanel === 'rename'" class="edit-panel">
@@ -525,11 +537,18 @@ onMounted(async () => {
                   <option value="product_params">product_params</option>
                 </select>
               </label>
+              <label v-if="fnForm.valueSource === 'device_report'" class="field">
+                <span>读写方式</span>
+                <select v-model="fnForm.accessMode">
+                  <option value="readOnly">只读</option>
+                  <option value="readWrite">读写 · 期望值同步</option>
+                </select>
+              </label>
               <label v-if="fnForm.valueSource === 'product_params'" class="field">
                 <span>paramKey</span>
                 <select v-model="fnForm.paramKey">
                   <option value="" disabled>选择产品参数</option>
-                  <option v-for="p in detail.productParams" :key="p.key" :value="p.key">{{ p.key }}</option>
+                  <option v-for="p in (detail.productParams ?? [])" :key="p.key" :value="p.key">{{ p.key }}</option>
                 </select>
               </label>
             </template>
@@ -583,54 +602,58 @@ onMounted(async () => {
 
       <template v-if="detail.productParams && detail.productParams.length > 0">
         <h4>产品参数 productParams</h4>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>键</th>
-              <th>名称</th>
-              <th>数据类型</th>
-              <th>必填</th>
-              <th>默认值</th>
-              <th>说明</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="param in detail.productParams" :key="param.key">
-              <td>{{ param.key }}</td>
-              <td>{{ label(param.name) }}</td>
-              <td>{{ param.dataType }}<template v-if="param.unit">（{{ param.unit }}）</template></td>
-              <td>{{ param.required ? '是' : '否' }}</td>
-              <td>{{ param.default !== undefined ? JSON.stringify(param.default) : '—' }}</td>
-              <td>{{ param.description || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="table-scroll model-table">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>键</th>
+                <th>名称</th>
+                <th>数据类型</th>
+                <th>必填</th>
+                <th>默认值</th>
+                <th>说明</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="param in detail.productParams" :key="param.key">
+                <td>{{ param.key }}</td>
+                <td>{{ label(param.name) }}</td>
+                <td>{{ param.dataType }}<template v-if="param.unit">（{{ param.unit }}）</template></td>
+                <td>{{ param.required ? '是' : '否' }}</td>
+                <td>{{ param.default !== undefined ? JSON.stringify(param.default) : '—' }}</td>
+                <td>{{ param.description || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </template>
 
       <template v-if="detail.actionCard && detail.actionCard.actions.length > 0">
         <h4>动作卡片 actionCard</h4>
-        <table class="table">
-          <thead>
-            <tr>
-              <th>键</th>
-              <th>名称</th>
-              <th>服务</th>
-              <th>优先级</th>
-              <th>互斥组</th>
-              <th>预设参数</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="action in detail.actionCard.actions" :key="action.key">
-              <td>{{ action.key }}</td>
-              <td>{{ label(action.name) }}</td>
-              <td>{{ action.service }}</td>
-              <td>{{ action.priority }}</td>
-              <td>{{ action.exclusiveGroup || '—' }}</td>
-              <td>{{ action.preset ? JSON.stringify(action.preset) : '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="table-scroll model-table">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>键</th>
+                <th>名称</th>
+                <th>服务</th>
+                <th>优先级</th>
+                <th>互斥组</th>
+                <th>预设参数</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="action in detail.actionCard.actions" :key="action.key">
+                <td>{{ action.key }}</td>
+                <td>{{ label(action.name) }}</td>
+                <td>{{ action.service }}</td>
+                <td>{{ action.priority }}</td>
+                <td>{{ action.exclusiveGroup || '—' }}</td>
+                <td>{{ action.preset ? JSON.stringify(action.preset) : '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </template>
 
       <div
@@ -643,7 +666,7 @@ onMounted(async () => {
           {{ label(mod.name) }}（{{ mod.moduleId }}）
           <span class="origin-badge" :class="originClass(mod.origin)">{{ originText(mod.origin) }}</span>
           <span class="muted"> · 实例 {{ instanceText(mod.instances) }}</span>
-          <button type="button" class="text-button" @click="startRename('module', mod.moduleId, '', mod.name)">改名</button>
+          <button v-if="canMaintain" type="button" class="text-button" @click="startRename('module', mod.moduleId, '', mod.name)">改名</button>
         </h3>
         <p class="hint">
           展开实例：{{ (mod.expandedInstances ?? []).join('、') || '（无，检查产品参数）' }}
@@ -652,106 +675,119 @@ onMounted(async () => {
 
         <template v-if="mod.telemetry && mod.telemetry.length > 0">
           <h4>遥测 telemetry</h4>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>标识符</th>
-                <th>数据类型</th>
-                <th>单位</th>
-                <th>来源</th>
-                <th>历史策略</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="f in mod.telemetry" :key="f.identifier">
-                <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
-                <td>{{ f.identifier }}</td>
-                <td>{{ f.dataType }}</td>
-                <td>{{ f.unit || '—' }}</td>
-                <td>{{ f.sourceMode || '—' }}</td>
-                <td>{{ historyText(f) }}</td>
-                <td><div class="row-actions"><button type="button" @click="startRename('telemetry', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="table-scroll model-table">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>标识符</th>
+                  <th>数据类型</th>
+                  <th>单位</th>
+                  <th>来源</th>
+                  <th>历史策略</th>
+                  <th v-if="canMaintain">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in mod.telemetry" :key="f.identifier">
+                  <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
+                  <td>{{ f.identifier }}</td>
+                  <td>{{ f.dataType }}</td>
+                  <td>{{ f.unit || '—' }}</td>
+                  <td>{{ f.sourceMode || '—' }}</td>
+                  <td>{{ historyText(f) }}</td>
+                  <td v-if="canMaintain"><div class="row-actions"><button type="button" @click="startRename('telemetry', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </template>
 
         <template v-if="mod.properties && mod.properties.length > 0">
           <h4>属性 properties</h4>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>标识符</th>
-                <th>数据类型</th>
-                <th>单位</th>
-                <th>取值来源</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="f in mod.properties" :key="f.identifier">
-                <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
-                <td>{{ f.identifier }}</td>
-                <td>{{ f.dataType }}</td>
-                <td>{{ f.unit || '—' }}</td>
-                <td>{{ sourceText(f) }}</td>
-                <td><div class="row-actions"><button type="button" @click="startRename('property', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="table-scroll model-table">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>标识符</th>
+                  <th>数据类型</th>
+                  <th>单位</th>
+                  <th>取值来源</th>
+                  <th>读写 / 写入模式</th>
+                  <th v-if="canMaintain">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in mod.properties" :key="f.identifier">
+                  <td>
+                    {{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span>
+                    <small class="cell-note mobile-access">{{ f.accessMode === 'readWrite' ? '读写' : '只读' }}<template v-if="f.writeMode === 'desired'"> · 期望值同步</template></small>
+                  </td>
+                  <td>{{ f.identifier }}</td>
+                  <td>{{ f.dataType }}</td>
+                  <td>{{ f.unit || '—' }}</td>
+                  <td>{{ sourceText(f) }}</td>
+                  <td>{{ f.accessMode === 'readWrite' ? '读写' : '只读' }}<small v-if="f.writeMode === 'desired'" class="cell-note">期望值同步</small></td>
+                  <td v-if="canMaintain"><div class="row-actions"><button type="button" @click="startRename('property', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </template>
 
         <template v-if="mod.services && mod.services.length > 0">
           <h4>服务 services</h4>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>标识符</th>
-                <th>调用方式</th>
-                <th>输入参数</th>
-                <th>输出参数</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="f in mod.services" :key="f.identifier">
-                <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
-                <td>{{ f.identifier }}</td>
-                <td>{{ f.callType }}</td>
-                <td>{{ refsText(f.input) }}</td>
-                <td>{{ refsText(f.output) }}</td>
-                <td><div class="row-actions"><button type="button" @click="startRename('service', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="table-scroll model-table">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>标识符</th>
+                  <th>调用方式</th>
+                  <th>输入参数</th>
+                  <th>输出参数</th>
+                  <th v-if="canMaintain">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in mod.services" :key="f.identifier">
+                  <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
+                  <td>{{ f.identifier }}</td>
+                  <td>{{ f.callType }}</td>
+                  <td>{{ refsText(f.input) }}</td>
+                  <td>{{ refsText(f.output) }}</td>
+                  <td v-if="canMaintain"><div class="row-actions"><button type="button" @click="startRename('service', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </template>
 
         <template v-if="mod.events && mod.events.length > 0">
           <h4>事件 events</h4>
-          <table class="table">
-            <thead>
-              <tr>
-                <th>名称</th>
-                <th>标识符</th>
-                <th>级别</th>
-                <th>参数</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="f in mod.events" :key="f.identifier">
-                <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
-                <td>{{ f.identifier }}</td>
-                <td>{{ f.type }}</td>
-                <td>{{ refsText(f.params) }}</td>
-                <td><div class="row-actions"><button type="button" @click="startRename('event', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
-              </tr>
-            </tbody>
-          </table>
+          <div class="table-scroll model-table">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>名称</th>
+                  <th>标识符</th>
+                  <th>级别</th>
+                  <th>参数</th>
+                  <th v-if="canMaintain">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="f in mod.events" :key="f.identifier">
+                  <td>{{ label(f.name) }} <span class="origin-badge" :class="originClass(f.origin)">{{ originText(f.origin) }}</span></td>
+                  <td>{{ f.identifier }}</td>
+                  <td>{{ f.type }}</td>
+                  <td>{{ refsText(f.params) }}</td>
+                  <td v-if="canMaintain"><div class="row-actions"><button type="button" @click="startRename('event', mod.moduleId, f.identifier, f.name)">改名</button></div></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </template>
       </div>
     </template>

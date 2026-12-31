@@ -5,12 +5,13 @@
 
 ## 定位
 
-**AI 原生工程基线**：AI 协作规范（本文件、`SOUL.md`、`ai/`）+ 骨架示例（`backend/`、`frontend/`，小型 IoT，只作示例）+ 工程配套（迁移取号登记、容器部署、CI、`docs/adr/`）。
+**AI 原生工程基线**：AI 协作规范（本文件、`SOUL.md`、`ai/`）+ 骨架示例（`backend/`、`frontend/`，以小型 IoT 示范物模型）+ 工程配套（缺陷跟踪、迁移取号登记、容器部署、CI、`docs/adr/`）。
 
 ## 仓库速览
 
-- `backend/`：Go 1.23+，标准库 `net/http` + `pgx/v5`，分层 `cmd/{server,migrate}` → `internal/{config,db,migrate,thingmodel,iot,httpapi}`。两库：业务库 PostgreSQL + 时序库 TimescaleDB。改后端先读 [backend/AGENTS.md](backend/AGENTS.md)。
+- `backend/`：Go 1.23+，标准库 `net/http` + `pgx/v5`，分层 `cmd/{server,migrate}` → `internal/{config,db,migrate,thingmodel,access,iot,httpapi}`。两库：业务库 PostgreSQL + 时序库 TimescaleDB。改后端先读 [backend/AGENTS.md](backend/AGENTS.md)。
 - `frontend/`：Vue 3 + vue-router + Vite + TypeScript（strict）+ ESLint，接口封装在 `src/api/`。改前端先读 [frontend/AGENTS.md](frontend/AGENTS.md)。
+- [tools/bugctl/](tools/bugctl/README.md) 是独立的 Go + SQLite 缺陷工具，源码、实体与测试随仓库提供，可单独复制使用。
 - 数据库：PostgreSQL 业务库 + TimescaleDB 时序库；迁移脚本 `backend/internal/migrate/sql/V*.sql` 与 `backend/internal/migrate/timeseries/V*.sql` 内嵌，**由独立的 `cmd/migrate` 依次执行，server 启动只校验**。
 - 物模型定义：`backend/internal/thingmodel/specs/*.json`，内嵌并在启动时校验。
 - 架构取舍记录在 [docs/adr/README.md](docs/adr/README.md)。
@@ -28,10 +29,12 @@
 | 迁移取号/检查 | `python scripts/migration_number.py next --task <任务>`；合入前 `... check V20261221_01` |
 | 启动后端 | `cd backend && go run ./cmd/server` |
 | 前端开发 | `cd frontend && npm run dev` |
+| 会话测试 | `node --test frontend/tests/http.test.mjs` |
+| 缺陷工具 | `go -C tools/bugctl test ./...`（Go 1.24+），详见[黑盒测试](tools/bugctl/README.md#开发验证) |
 | 前端检查/构建 | `cd frontend && npm run lint && npm run build`；操作列规则 `python scripts/check-frontend-rules.py` |
 | 仓库自检 | `python scripts/check-ai-assets.py`；技能指针 `python scripts/sync_skill_pointers.py`；前端规则 `python scripts/check-frontend-rules.py` |
-| 全栈容器 | `./deploy/install.sh up`（db → migrate → server → web） |
-| 冒烟 | `BASE_URL=http://localhost:8080 bash scripts/smoke.sh` |
+| 全栈容器（可选） | `bash deploy/install.sh up`（db → migrate → server → web） |
+| 冒烟（本机演示已初始化，设置 `APP_DEMO_PASSWORD`） | `BASE_URL=http://localhost:8080 bash scripts/smoke.sh` |
 
 ## 开工顺序
 
@@ -45,7 +48,9 @@
 
 - 用户只是提问时，只调查并回答；明确要求修改、实现、提交、部署时才动手。
 - 不猜代码、表结构、配置和运行状态；不确定先查代码/文档，仍不清楚再问。
-- 小改动直接做；跨模块、公共接口、物模型/表结构、数据迁移、兼容性变化等大改先写方案（`docs/tasks/<任务>/plan.md`），按需经独立评审、用户确认后再建任务书与任务台账实施。
+- 小改动直接做。跨模块、公共接口、物模型/表结构、迁移等大改由主线负责方案（`docs/tasks/<任务>/plan.md`），按需独立评审。主线核实意见，在用户授权范围内定稿和验收。大改实施须有用户授权，已明确的决定直接沿用。见 [工作流程 §3](ai/workflow.md#3-独立评审大改开工前)。
+- **工具选择**。协作按角色约定。用户指定评审人或模型时核对实际身份和可用入口。未指定编排工具时沿用当前环境。需要另启外部工具、换指定评审方或扩大材料共享范围时，先说明原因并取得相应授权。个人偏好放 `AGENTS.local.md`。
+- **缺陷跟踪**。开发、评审、测试和复验共用项目选定的缺陷记录。确认可复现的问题先查重，沿用同一编号补证据，复验通过再关闭。疑点先验证。使用仓库自带工具时按 [bugctl 技能](ai/skills/bugctl/SKILL.md) 操作。已有跟踪系统的项目沿用原入口。
 - 先给结论，再给证据；改完必须实际构建、测试并贴输出，未验证项如实列出。
 - **决策核对**：产出或改动设计、接口、表结构、迁移前先看 `docs/adr/README.md` 的已接受 ADR；与 ADR 冲突先写新 ADR 取代再改，不在实现里绕开；示例/草案与 ADR 冲突时改示例并注明依据。
 - **结论复核**：会让用户照做的结论或命令，写前按当前代码/实际命令复核，写明核实方式；无法当场复核的标【未核】与依据，不引用过期印象。

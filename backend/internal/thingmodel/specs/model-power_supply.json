@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "modelId": "power_supply",
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "电源", "en": "Power supply", "th": "แหล่งจ่ายไฟ" },
+  "moduleRefs": ["device", "power_supply"]
+}

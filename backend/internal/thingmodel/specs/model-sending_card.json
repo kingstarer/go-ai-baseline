@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "modelId": "sending_card",
+  "revision": "2026-12-31",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "发送卡", "en": "Sending card", "th": "การ์ดส่งสัญญาณ" },
+  "moduleRefs": ["device", "output", "sending_card"],
+  "productParams": [
+    { "key": "outputCount", "name": { "zh-CN": "输出路数", "en": "Output count", "th": "จำนวนเอาต์พุต" }, "dataType": "int32", "required": true, "default": 1, "specs": { "min": 1, "max": 16 } },
+    { "key": "maxResolutionWidth", "name": { "zh-CN": "最大输出宽度", "en": "Max output width", "th": "ความกว้างเอาต์พุตสูงสุด" }, "dataType": "int32", "unit": "px", "required": false, "specs": { "min": 1 } },
+    { "key": "maxResolutionHeight", "name": { "zh-CN": "最大输出高度", "en": "Max output height", "th": "ความสูงเอาต์พุตสูงสุด" }, "dataType": "int32", "unit": "px", "required": false, "specs": { "min": 1 } }
+  ]
+}

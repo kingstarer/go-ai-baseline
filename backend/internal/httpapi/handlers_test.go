@@ -25,15 +25,23 @@ type memStore struct {
 	devices  map[int64]iot.Device
 	latest   map[int64][]iot.TelemetryValue
 	models   map[int64][]byte
+	users    map[string]iot.UserAccount
+	perms    map[int64][]string
+	tokens   map[string]memToken
 }
 
 func newMemStore() *memStore {
-	return &memStore{
+	s := &memStore{
 		products: map[int64]iot.Product{},
 		devices:  map[int64]iot.Device{},
 		latest:   map[int64][]iot.TelemetryValue{},
 		models:   map[int64][]byte{},
+		users:    map[string]iot.UserAccount{},
+		perms:    map[int64][]string{},
+		tokens:   map[string]memToken{},
 	}
+	s.seedAuth()
+	return s
 }
 
 type memTimeseries struct {
@@ -79,17 +87,22 @@ func memRowValue(r iot.TelemetryHistoryRow) any {
 	}
 }
 
-func (s *memStore) ListProducts(context.Context) ([]iot.Product, error) {
+func (s *memStore) ListProducts(ctx context.Context) ([]iot.Product, error) {
+	tenant := testTenant(ctx)
 	out := make([]iot.Product, 0, len(s.products))
 	for _, p := range s.products {
-		out = append(out, p)
+		if p.TenantID == tenant {
+			out = append(out, p)
+		}
 	}
 	return out, nil
 }
 
-func (s *memStore) CreateProduct(_ context.Context, p iot.Product, modelDefinition []byte) (iot.Product, error) {
+func (s *memStore) CreateProduct(ctx context.Context, p iot.Product, modelDefinition []byte) (iot.Product, error) {
 	s.seq++
 	p.ID = s.seq
+	p.TenantID = testTenant(ctx)
+	p.Creator, p.Updater = testActor(ctx), testActor(ctx)
 	p.CreatedAt = time.Now()
 	s.products[p.ID] = p
 	s.models[p.ID] = modelDefinition
@@ -104,7 +117,20 @@ func (s *memStore) GetProductModel(_ context.Context, productID int64) ([]byte, 
 	return def, nil
 }
 
-func (s *memStore) UpdateProductModel(_ context.Context, productID int64, definition []byte) error {
+func (s *memStore) ObservedTelemetryKeys(ctx context.Context, productID int64) (map[string]bool, error) {
+	keys := make(map[string]bool)
+	for did, d := range s.devices {
+		if d.ProductID != productID || d.TenantID != testTenant(ctx) {
+			continue
+		}
+		for _, v := range s.latest[did] {
+			keys[thingmodel.ModuleOf(v.ModuleInstance)+"."+v.Identifier] = true
+		}
+	}
+	return keys, nil
+}
+
+func (s *memStore) UpdateProductModel(ctx context.Context, productID int64, definition []byte) error {
 	if _, ok := s.models[productID]; !ok {
 		return &iot.Error{Code: iot.CodeModelNotFound, Message: fmt.Sprintf("thing model for product %d not found", productID)}
 	}
@@ -112,32 +138,34 @@ func (s *memStore) UpdateProductModel(_ context.Context, productID int64, defini
 	return nil
 }
 
-func (s *memStore) GetProduct(_ context.Context, id int64) (iot.Product, error) {
+func (s *memStore) GetProduct(ctx context.Context, id int64) (iot.Product, error) {
 	p, ok := s.products[id]
-	if !ok {
+	if !ok || p.TenantID != testTenant(ctx) {
 		return iot.Product{}, &iot.Error{Code: iot.CodeProductNotFound, Message: fmt.Sprintf("product %d not found", id)}
 	}
 	return p, nil
 }
 
-func (s *memStore) UpdateProduct(_ context.Context, id int64, name, description string, params map[string]any) (iot.Product, error) {
+func (s *memStore) UpdateProduct(ctx context.Context, id int64, name, description string, params map[string]any) (iot.Product, error) {
 	p, ok := s.products[id]
-	if !ok {
+	if !ok || p.TenantID != testTenant(ctx) {
 		return iot.Product{}, &iot.Error{Code: iot.CodeProductNotFound, Message: fmt.Sprintf("product %d not found", id)}
 	}
 	p.Name = name
 	p.Description = description
 	p.Params = params
+	p.Updater = testActor(ctx)
 	s.products[id] = p
 	return p, nil
 }
 
-func (s *memStore) DeleteProduct(_ context.Context, id int64) error {
-	if _, ok := s.products[id]; !ok {
+func (s *memStore) DeleteProduct(ctx context.Context, id int64) error {
+	p, ok := s.products[id]
+	if !ok || p.TenantID != testTenant(ctx) {
 		return &iot.Error{Code: iot.CodeProductNotFound, Message: fmt.Sprintf("product %d not found", id)}
 	}
 	for _, d := range s.devices {
-		if d.ProductID == id {
+		if d.ProductID == id && d.TenantID == p.TenantID {
 			return &iot.Error{Code: iot.CodeConflict, Message: "product still has devices"}
 		}
 	}
@@ -145,21 +173,30 @@ func (s *memStore) DeleteProduct(_ context.Context, id int64) error {
 	return nil
 }
 
-func (s *memStore) ListDevices(context.Context) ([]iot.Device, error) {
+func (s *memStore) ListDevices(ctx context.Context) ([]iot.Device, error) {
+	tenant := testTenant(ctx)
 	out := make([]iot.Device, 0, len(s.devices))
 	for _, d := range s.devices {
-		out = append(out, d)
+		if d.TenantID == tenant {
+			out = append(out, d)
+		}
 	}
 	return out, nil
 }
 
-func (s *memStore) CreateDevice(_ context.Context, d iot.Device) (iot.Device, error) {
+func (s *memStore) CreateDevice(ctx context.Context, d iot.Device) (iot.Device, error) {
 	s.seq++
 	d.ID = s.seq
+	d.TenantID = testTenant(ctx)
+	d.Creator, d.Updater = testActor(ctx), testActor(ctx)
 	if d.ParentID == nil {
 		d.RootID = d.ID
 	} else {
-		d.RootID = s.devices[*d.ParentID].RootID
+		parent, ok := s.devices[*d.ParentID]
+		if !ok || parent.TenantID != d.TenantID {
+			return iot.Device{}, &iot.Error{Code: iot.CodeDeviceNotFound, Message: fmt.Sprintf("device %d not found", *d.ParentID)}
+		}
+		d.RootID = parent.RootID
 	}
 	d.CreatedAt = time.Now()
 	d.LifecycleState = 1
@@ -167,31 +204,33 @@ func (s *memStore) CreateDevice(_ context.Context, d iot.Device) (iot.Device, er
 	return d, nil
 }
 
-func (s *memStore) GetDevice(_ context.Context, id int64) (iot.Device, error) {
+func (s *memStore) GetDevice(ctx context.Context, id int64) (iot.Device, error) {
 	d, ok := s.devices[id]
-	if !ok {
+	if !ok || d.TenantID != testTenant(ctx) {
 		return iot.Device{}, &iot.Error{Code: iot.CodeDeviceNotFound, Message: fmt.Sprintf("device %d not found", id)}
 	}
 	return d, nil
 }
 
-func (s *memStore) UpdateDevice(_ context.Context, id int64, name string, lifecycleState int16) (iot.Device, error) {
+func (s *memStore) UpdateDevice(ctx context.Context, id int64, name string, lifecycleState int16) (iot.Device, error) {
 	d, ok := s.devices[id]
-	if !ok {
+	if !ok || d.TenantID != testTenant(ctx) {
 		return iot.Device{}, &iot.Error{Code: iot.CodeDeviceNotFound, Message: fmt.Sprintf("device %d not found", id)}
 	}
 	d.Name = name
 	d.LifecycleState = lifecycleState
+	d.Updater = testActor(ctx)
 	s.devices[id] = d
 	return d, nil
 }
 
-func (s *memStore) DeleteDevice(_ context.Context, id int64) error {
-	if _, ok := s.devices[id]; !ok {
+func (s *memStore) DeleteDevice(ctx context.Context, id int64) error {
+	d, ok := s.devices[id]
+	if !ok || d.TenantID != testTenant(ctx) {
 		return &iot.Error{Code: iot.CodeDeviceNotFound, Message: fmt.Sprintf("device %d not found", id)}
 	}
-	for _, d := range s.devices {
-		if d.ParentID != nil && *d.ParentID == id {
+	for _, child := range s.devices {
+		if child.ParentID != nil && *child.ParentID == id && child.TenantID == d.TenantID {
 			return &iot.Error{Code: iot.CodeConflict, Message: "device still has child devices"}
 		}
 	}
@@ -204,7 +243,9 @@ func (s *memStore) ListLatestTelemetry(_ context.Context, did int64) ([]iot.Tele
 	return s.latest[did], nil
 }
 
-func (s *memStore) SaveSamples(_ context.Context, did int64, samples []iot.TelemetrySample) ([]iot.TelemetryHistoryRow, error) {
+func (s *memStore) SaveSamples(ctx context.Context, did int64, samples []iot.TelemetrySample) ([]iot.TelemetryHistoryRow, error) {
+	tenant := testTenant(ctx)
+	receivedAt := time.Now().UTC()
 	rows := make([]iot.TelemetryHistoryRow, 0, len(samples))
 	for _, sample := range samples {
 		var value any
@@ -219,18 +260,45 @@ func (s *memStore) SaveSamples(_ context.Context, did int64, samples []iot.Telem
 			value = *sample.Str
 		case len(sample.JSON) > 0:
 			var decoded any
-			_ = json.Unmarshal(sample.JSON, &decoded)
+			if err := json.Unmarshal(sample.JSON, &decoded); err != nil {
+				return nil, err
+			}
 			value = decoded
+		}
+		items := s.latest[did]
+		idx := slices.IndexFunc(items, func(it iot.TelemetryValue) bool {
+			return it.ModuleInstance == sample.ModuleInstance && it.Identifier == sample.Identifier
+		})
+		prevValue, hasPrev := any(nil), false
+		if idx >= 0 {
+			prevValue, hasPrev = items[idx].Value, true
 		}
 		v := iot.TelemetryValue{
 			ModuleInstance: sample.ModuleInstance,
 			Identifier:     sample.Identifier,
 			Value:          value,
 			ObservedAt:     sample.ObservedAt,
-			ReceivedAt:     time.Now(),
+			ReceivedAt:     receivedAt,
+			Source:         sample.Source,
+			Reporter:       sample.Reporter,
 		}
-		if sample.History.Mode != 0 {
+		if idx >= 0 {
+			items[idx] = v
+		} else {
+			items = append(items, v)
+		}
+		s.latest[did] = items
+
+		writeHistory := false
+		switch sample.History.Mode {
+		case 1:
+			writeHistory = !hasPrev || !sameJSONValue(prevValue, value)
+		case 2:
+			writeHistory = true
+		}
+		if writeHistory {
 			rows = append(rows, iot.TelemetryHistoryRow{
+				TenantID:       tenant,
 				Did:            did,
 				ModuleInstance: sample.ModuleInstance,
 				Identifier:     sample.Identifier,
@@ -240,45 +308,44 @@ func (s *memStore) SaveSamples(_ context.Context, did int64, samples []iot.Telem
 				Str:            sample.Str,
 				JSON:           sample.JSON,
 				ObservedAt:     sample.ObservedAt,
+				ReceivedAt:     receivedAt,
+				Source:         sample.Source,
+				Reporter:       sample.Reporter,
 				History:        sample.History,
 			})
 		}
-		items := s.latest[did]
-		idx := slices.IndexFunc(items, func(it iot.TelemetryValue) bool {
-			return it.ModuleInstance == v.ModuleInstance && it.Identifier == v.Identifier
-		})
-		if idx >= 0 {
-			items[idx] = v
-		} else {
-			items = append(items, v)
-		}
-		s.latest[did] = items
 	}
 	return rows, nil
 }
 
 func newTestHandler(t *testing.T) http.Handler {
 	t.Helper()
-	h, _ := newTestHandlerSvc(t)
+	h, _, _ := newTestHandlerSvc(t)
 	return h
 }
 
-func newTestHandlerSvc(t *testing.T) (http.Handler, *iot.Service) {
+func newTestHandlerSvc(t *testing.T) (http.Handler, *iot.Service, *memTimeseries) {
 	t.Helper()
 	reg, err := thingmodel.LoadEmbedded()
 	if err != nil {
 		t.Fatalf("LoadEmbedded() error = %v", err)
 	}
-	svc := iot.NewService(newMemStore(), &memTimeseries{}, reg)
+	ts := &memTimeseries{}
+	svc := iot.NewService(newMemStore(), ts, reg)
 	t.Cleanup(svc.Close)
 	return New(Deps{
 		Iot:         svc,
 		Logger:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		CORSOrigins: []string{"http://localhost:5173"},
-	}), svc
+	}), svc, ts
 }
 
 func do(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return doWithToken(t, h, testAdminToken, method, path, body)
+}
+
+func doWithToken(t *testing.T, h http.Handler, token, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	var req *http.Request
 	if body == "" {
@@ -286,6 +353,9 @@ func do(t *testing.T, h http.Handler, method, path, body string) *httptest.Respo
 	} else {
 		req = httptest.NewRequest(method, path, bytes.NewBufferString(body))
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -310,7 +380,7 @@ func TestIoTFlow(t *testing.T) {
 	h := newTestHandler(t)
 
 	res := do(t, h, http.MethodPost, "/api/v1/products",
-		`{"code":"sensor-01","name":"传感器一号","templateId":"env_sensor"}`)
+		`{"code":"sensor-01","name":"传感器一号","adapterCode":"manual","templateId":"env_sensor"}`)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create product status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -365,7 +435,7 @@ func TestIoTErrors(t *testing.T) {
 	_ = ctx
 
 	// 未知 modelId。
-	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"p1","name":"p","templateId":"nope"}`)
+	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"p1","name":"p","adapterCode":"manual","templateId":"nope"}`)
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_request"`) {
 		t.Fatalf("unknown model: status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -384,7 +454,7 @@ func TestIoTErrors(t *testing.T) {
 func TestTelemetryValidationErrors(t *testing.T) {
 	h := newTestHandler(t)
 
-	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"sensor-01","name":"传感器一号","templateId":"env_sensor"}`)
+	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"sensor-01","name":"传感器一号","adapterCode":"manual","templateId":"env_sensor"}`)
 	var p struct {
 		Product iot.Product `json:"product"`
 	}
@@ -419,11 +489,14 @@ func TestCORSPreflight(t *testing.T) {
 	h := newTestHandler(t)
 	req := httptest.NewRequest(http.MethodOptions, "/api/v1/devices", nil)
 	req.Header.Set("Origin", "http://localhost:5173")
-	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Method", "PUT")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("preflight status = %d, want 204", rec.Code)
+	}
+	if !strings.Contains(rec.Header().Get("Access-Control-Allow-Methods"), "PUT") {
+		t.Fatal("missing PUT preflight")
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
 		t.Fatalf("allow-origin = %q", got)
@@ -431,9 +504,9 @@ func TestCORSPreflight(t *testing.T) {
 }
 
 func TestDeviceUpdateAndHistoryEndpoints(t *testing.T) {
-	h, svc := newTestHandlerSvc(t)
+	h, svc, ts := newTestHandlerSvc(t)
 
-	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"sensor-01","name":"传感器一号","templateId":"env_sensor"}`)
+	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"sensor-01","name":"传感器一号","adapterCode":"manual","templateId":"env_sensor"}`)
 	var p struct {
 		Product iot.Product `json:"product"`
 	}
@@ -449,14 +522,16 @@ func TestDeviceUpdateAndHistoryEndpoints(t *testing.T) {
 	}
 	deviceID := d.Device.ID
 
-	// 两次不同观测时间，形成两条温度历史。
+	// 通过正常入口写入两笔，使用服务器时间窗口读取。
+	from := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
 	res = do(t, h, http.MethodPost, fmt.Sprintf("/api/v1/devices/%d/telemetry", deviceID),
-		`{"items":[{"moduleInstance":"env_sensor","identifier":"temperature","value":23.5,"observedAt":"2026-12-22T01:00:00Z"}]}`)
+		`{"items":[{"moduleInstance":"env_sensor","identifier":"temperature","value":23.5}]}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("first report status = %d, body = %s", res.Code, res.Body.String())
 	}
+
 	res = do(t, h, http.MethodPost, fmt.Sprintf("/api/v1/devices/%d/telemetry", deviceID),
-		`{"items":[{"moduleInstance":"env_sensor","identifier":"temperature","value":24.5,"observedAt":"2026-12-22T02:00:00Z"}]}`)
+		`{"items":[{"moduleInstance":"env_sensor","identifier":"temperature","value":24.5}]}`)
 	if res.Code != http.StatusOK {
 		t.Fatalf("second report status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -464,6 +539,14 @@ func TestDeviceUpdateAndHistoryEndpoints(t *testing.T) {
 		t.Fatalf("FlushHistory: %v", err)
 	}
 
+	// 同一时钟刻度可收到多条样本。固定替身中的时间，精确覆盖时间窗过滤。
+	if len(ts.rows) != 2 {
+		t.Fatalf("history rows=%d", len(ts.rows))
+	}
+	now := time.Now().UTC()
+	ts.rows[0].ObservedAt = now.Add(-20 * time.Second)
+	ts.rows[1].ObservedAt = now
+	cutoff := now.Add(-10 * time.Second).Format(time.RFC3339Nano)
 	// PATCH 名称与状态。
 	res = do(t, h, http.MethodPatch, fmt.Sprintf("/api/v1/devices/%d", deviceID),
 		`{"name":"  网关一号 ","lifecycleState":2}`)
@@ -479,7 +562,7 @@ func TestDeviceUpdateAndHistoryEndpoints(t *testing.T) {
 
 	// 历史查询：raw 按时间升序，返回完整契约。
 	res = do(t, h, http.MethodGet,
-		fmt.Sprintf("/api/v1/devices/%d/telemetry/history?moduleInstance=env_sensor&identifier=temperature&from=2026-12-22T00:00:00Z&to=2026-12-22T03:00:00Z", deviceID), "")
+		fmt.Sprintf("/api/v1/devices/%d/telemetry/history?moduleInstance=env_sensor&identifier=temperature&from=%s&to=%s", deviceID, from, time.Now().UTC().Add(time.Minute).Format(time.RFC3339)), "")
 	if res.Code != http.StatusOK {
 		t.Fatalf("history status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -496,7 +579,7 @@ func TestDeviceUpdateAndHistoryEndpoints(t *testing.T) {
 
 	// 时间窗过滤。
 	res = do(t, h, http.MethodGet,
-		fmt.Sprintf("/api/v1/devices/%d/telemetry/history?moduleInstance=env_sensor&identifier=temperature&from=2026-12-22T00:00:00Z&to=2026-12-22T01:30:00Z", deviceID), "")
+		fmt.Sprintf("/api/v1/devices/%d/telemetry/history?moduleInstance=env_sensor&identifier=temperature&from=%s&to=%s", deviceID, from, cutoff), "")
 	if err := json.Unmarshal(res.Body.Bytes(), &hist); err != nil {
 		t.Fatalf("unmarshal history: %v", err)
 	}
@@ -535,7 +618,7 @@ func TestDeviceUpdateAndHistoryEndpoints(t *testing.T) {
 func TestProductAndDeviceDeleteEndpoints(t *testing.T) {
 	h := newTestHandler(t)
 
-	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"sensor-01","name":"传感器一号","templateId":"env_sensor","description":"旧描述"}`)
+	res := do(t, h, http.MethodPost, "/api/v1/products", `{"code":"sensor-01","name":"传感器一号","adapterCode":"manual","templateId":"env_sensor","description":"旧描述"}`)
 	var p struct {
 		Product iot.Product `json:"product"`
 	}
@@ -633,7 +716,7 @@ func TestProductThingModelEndpoint(t *testing.T) {
 	h := newTestHandler(t)
 
 	res := do(t, h, http.MethodPost, "/api/v1/products",
-		`{"code":"sensor-01","name":"传感器一号","templateId":"env_sensor"}`)
+		`{"code":"sensor-01","name":"传感器一号","adapterCode":"manual","templateId":"env_sensor"}`)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create product status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -668,7 +751,7 @@ func TestProductThingModelEditEndpoints(t *testing.T) {
 	h := newTestHandler(t)
 
 	res := do(t, h, http.MethodPost, "/api/v1/products",
-		`{"code":"sensor-edit-http","name":"可编辑传感","templateId":"env_sensor"}`)
+		`{"code":"sensor-edit-http","name":"可编辑传感","adapterCode":"manual","templateId":"env_sensor"}`)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create product status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -831,7 +914,7 @@ func TestProductParamsAndThingModelDetail(t *testing.T) {
 	h := newTestHandler(t)
 
 	res := do(t, h, http.MethodPost, "/api/v1/products",
-		`{"code":"screen-01","name":"双通道屏","templateId":"screen","params":{"outputCount":2,"mediaFormats":["mp4","jpg"]}}`)
+		`{"code":"card-01","name":"双路发送卡","adapterCode":"manual","templateId":"sending_card","params":{"outputCount":2,"maxResolutionWidth":1920}}`)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create product status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -847,7 +930,7 @@ func TestProductParamsAndThingModelDetail(t *testing.T) {
 	productID := created.Product.ID
 
 	res = do(t, h, http.MethodPost, "/api/v1/products",
-		`{"code":"screen-bad","name":"坏参数","templateId":"screen","params":{"outputCount":9}}`)
+		`{"code":"card-bad","name":"坏参数","adapterCode":"manual","templateId":"sending_card","params":{"outputCount":17}}`)
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_request"`) {
 		t.Fatalf("invalid params status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -858,9 +941,9 @@ func TestProductParamsAndThingModelDetail(t *testing.T) {
 	}
 	body := res.Body.String()
 	for _, want := range []string{
-		`"productParams":[`, `"key":"outputCount"`, `"actionCard":{"actions":[`,
+		`"productParams":[`, `"key":"outputCount"`,
 		`"countSource":"outputCount"`, `"expandedInstances":["output:1","output:2"]`,
-		`"paramKey":"mediaFormats"`,
+		`"paramKey":"maxResolutionWidth"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("thing-model body missing %s: %s", want, body)
@@ -868,7 +951,7 @@ func TestProductParamsAndThingModelDetail(t *testing.T) {
 	}
 
 	res = do(t, h, http.MethodPost, "/api/v1/devices",
-		fmt.Sprintf(`{"productId":%d,"name":"屏一号","sn":"SC-HTTP-1"}`, productID))
+		fmt.Sprintf(`{"productId":%d,"name":"发送卡一号","sn":"SC-HTTP-1"}`, productID))
 	if res.Code != http.StatusCreated {
 		t.Fatalf("create device status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -894,7 +977,7 @@ func TestProductParamsAndThingModelDetail(t *testing.T) {
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"outputCount":1`) {
 		t.Fatalf("patch params status = %d, body = %s", res.Code, res.Body.String())
 	}
-	res = do(t, h, http.MethodPatch, fmt.Sprintf("/api/v1/products/%d", productID), `{"params":{"outputCount":9}}`)
+	res = do(t, h, http.MethodPatch, fmt.Sprintf("/api/v1/products/%d", productID), `{"params":{"outputCount":17}}`)
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), `"code":"invalid_request"`) {
 		t.Fatalf("patch invalid params status = %d, body = %s", res.Code, res.Body.String())
 	}
@@ -908,5 +991,49 @@ func TestProductParamsAndThingModelDetail(t *testing.T) {
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"id":"screen"`) ||
 		!strings.Contains(res.Body.String(), `"productParams"`) || !strings.Contains(res.Body.String(), `"moduleInstance":"output:1"`) {
 		t.Fatalf("templates = %s", res.Body.String())
+	}
+}
+
+func TestAuthenticationAndRuntimeInputs(t *testing.T) {
+	h := newTestHandler(t)
+	const property = "/api/v1/devices/1/properties/env_sensor/sample_interval"
+	const telemetry = "/api/v1/devices/1/telemetry"
+	for _, tc := range []struct {
+		name, token, method, path, body string
+		want                            int
+	}{
+		{"anonymous", "", "GET", "/api/v1/devices", "", 401},
+		{"no tenant", "", "POST", "/api/v1/auth/login", `{"username":"admin"}`, 400},
+		{"no write permission", testViewerToken, "PUT", property, `{"value":30,"expectedVersion":0}`, 403},
+		{"missing version", testAdminToken, "PUT", property, `{"value":30}`, 400},
+		{"null version", testAdminToken, "PUT", property, `{"value":30,"expectedVersion":null}`, 400},
+		{"trailing object", testAdminToken, "PUT", property, `{"value":30,"expectedVersion":0}{}`, 400},
+		{"forged source", testAdminToken, "POST", telemetry, `{"items":[{"source":1}]}`, 400},
+		{"forged time", testAdminToken, "POST", telemetry, `{"items":[{"observedAt":"2099-01-01T00:00:00Z"}]}`, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := doWithToken(t, h, tc.token, tc.method, tc.path, tc.body).Code; got != tc.want {
+				t.Fatalf("status %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSessionRevocation(t *testing.T) {
+	h := newTestHandler(t)
+	body := fmt.Sprintf(`{"username":"viewer","password":%q,"tenantId":1}`, testPassword)
+	resp := doWithToken(t, h, "", "POST", "/api/v1/auth/login", body)
+	var login iot.LoginResult
+	if err := json.Unmarshal(resp.Body.Bytes(), &login); err != nil || resp.Code != 200 || login.Token == "" || login.Profile.TenantID != 1 {
+		t.Fatalf("invalid login response: status %d", resp.Code)
+	}
+	if got := doWithToken(t, h, login.Token, "GET", "/api/v1/auth/profile", "").Code; got != 200 {
+		t.Fatalf("profile status %d", got)
+	}
+	if got := doWithToken(t, h, login.Token, "POST", "/api/v1/auth/logout", "").Code; got != 204 {
+		t.Fatalf("logout status %d", got)
+	}
+	if got := doWithToken(t, h, login.Token, "GET", "/api/v1/auth/profile", "").Code; got != 401 {
+		t.Fatalf("revoked profile status %d", got)
 	}
 }

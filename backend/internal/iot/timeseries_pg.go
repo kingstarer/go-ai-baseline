@@ -18,7 +18,7 @@ func NewTimeseriesPG(pool *pgxpool.Pool) *TimeseriesPG {
 	return &TimeseriesPG{pool: pool}
 }
 
-// AppendHistory 批量追加遥测历史到超表。
+// AppendHistory 批量追加遥测历史行（租户与来源随行写入）。
 func (s *TimeseriesPG) AppendHistory(ctx context.Context, rows []TelemetryHistoryRow) error {
 	if len(rows) == 0 {
 		return nil
@@ -29,42 +29,52 @@ func (s *TimeseriesPG) AppendHistory(ctx context.Context, rows []TelemetryHistor
 		if len(r.JSON) > 0 {
 			jsonArg = string(r.JSON)
 		}
+		if r.TenantID <= 0 || r.Did <= 0 || r.ReceivedAt.IsZero() || r.ObservedAt.IsZero() {
+			return newError(CodeInvalidRequest, "history row requires tenant, device, and sample times")
+		}
 		batch.Queue(`
 			INSERT INTO iot_telemetry_history
-				(did, module_instance, identifier, bool_val, long_val, double_val, str_val, json_val, observed_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			r.Did, r.ModuleInstance, r.Identifier,
-			r.Bool, r.Long, r.Double, r.Str, jsonArg, r.ObservedAt.UTC())
+				(tenant_id, did, module_instance, identifier, bool_val, long_val, double_val, str_val, json_val,
+				 observed_at, received_at, source, reporter)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+			r.TenantID, r.Did, r.ModuleInstance, r.Identifier,
+			r.Bool, r.Long, r.Double, r.Str, jsonArg,
+			r.ObservedAt.UTC(), r.ReceivedAt.UTC(), r.Source, r.Reporter)
 	}
 	results := s.pool.SendBatch(ctx, batch)
-	defer results.Close()
 	for range rows {
 		if _, err := results.Exec(); err != nil {
+			// Close drains the batch. Exec reports the original failure.
+			_ = results.Close()
 			return fmt.Errorf("append telemetry history: %w", err)
 		}
 	}
-	return nil
+	return results.Close()
 }
 
-// QueryHistory 按设备、遥测项与时间范围查询历史；时间条件写成 SQL 字面量供 TimescaleDB 规划期裁块。
+// QueryHistory 按设备与遥测项在时间范围内查询历史；时间条件写成 SQL 字面量以便 TimescaleDB 规划期裁块。
 func (s *TimeseriesPG) QueryHistory(ctx context.Context, did int64, q HistoryQuery, dataType string) ([]HistoryPoint, error) {
+	if !hasTenant(ctx) {
+		return nil, newError(CodeUnauthorized, "tenant identity is required")
+	}
 	fromLit := sqlTimestampLiteral(q.From)
 	toLit := sqlTimestampLiteral(q.To)
+	tenant := TenantIDFromContext(ctx)
 	if q.Interval == HistoryIntervalRaw {
-		return s.queryRaw(ctx, did, q, fromLit, toLit)
+		return s.queryRaw(ctx, tenant, did, q, fromLit, toLit)
 	}
-	return s.queryAggregate(ctx, did, q, dataType, fromLit, toLit)
+	return s.queryAggregate(ctx, tenant, did, q, dataType, fromLit, toLit)
 }
 
-func (s *TimeseriesPG) queryRaw(ctx context.Context, did int64, q HistoryQuery, fromLit, toLit string) ([]HistoryPoint, error) {
+func (s *TimeseriesPG) queryRaw(ctx context.Context, tenant, did int64, q HistoryQuery, fromLit, toLit string) ([]HistoryPoint, error) {
 	query := fmt.Sprintf(`
-		SELECT bool_val, long_val, double_val, str_val, json_val, observed_at
+		SELECT bool_val, long_val, double_val, str_val, json_val, observed_at, received_at, source, reporter
 		FROM iot_telemetry_history
-		WHERE did = $1 AND module_instance = $2 AND identifier = $3
+		WHERE tenant_id = $1 AND did = $2 AND module_instance = $3 AND identifier = $4
 		  AND observed_at BETWEEN %s AND %s
 		ORDER BY observed_at ASC, id ASC
 		LIMIT %d`, fromLit, toLit, MaxHistoryPoints+1)
-	rows, err := s.pool.Query(ctx, query, did, q.ModuleInstance, q.Identifier)
+	rows, err := s.pool.Query(ctx, query, tenant, did, q.ModuleInstance, q.Identifier)
 	if err != nil {
 		return nil, fmt.Errorf("query telemetry history: %w", err)
 	}
@@ -73,18 +83,20 @@ func (s *TimeseriesPG) queryRaw(ctx context.Context, did int64, q HistoryQuery, 
 	points := make([]HistoryPoint, 0)
 	for rows.Next() {
 		var (
-			b   *bool
-			l   *int64
-			d   *float64
-			str *string
-			raw []byte
-			at  time.Time
+			b                *bool
+			l                *int64
+			d                *float64
+			str              *string
+			raw              []byte
+			at, received     time.Time
+			source, reporter int16
 		)
-		if err := rows.Scan(&b, &l, &d, &str, &raw, &at); err != nil {
+		if err := rows.Scan(&b, &l, &d, &str, &raw, &at, &received, &source, &reporter); err != nil {
 			return nil, fmt.Errorf("scan telemetry history: %w", err)
 		}
 		points = append(points, HistoryPoint{
-			T:     at.UTC().UnixMilli(),
+			T:      at.UTC().UnixMilli(),
+			Source: source, Reporter: reporter, ReceivedAt: &received,
 			Value: decodeTelemetryValue(b, l, d, str, raw),
 		})
 	}
@@ -97,7 +109,7 @@ func (s *TimeseriesPG) queryRaw(ctx context.Context, did int64, q HistoryQuery, 
 	return points, nil
 }
 
-func (s *TimeseriesPG) queryAggregate(ctx context.Context, did int64, q HistoryQuery, dataType, fromLit, toLit string) ([]HistoryPoint, error) {
+func (s *TimeseriesPG) queryAggregate(ctx context.Context, tenant, did int64, q HistoryQuery, dataType, fromLit, toLit string) ([]HistoryPoint, error) {
 	bucket, ok := historyBucketSQL(q.Interval)
 	if !ok {
 		return nil, newError(CodeInvalidRequest, "unsupported interval %q", q.Interval)
@@ -110,11 +122,11 @@ func (s *TimeseriesPG) queryAggregate(ctx context.Context, did int64, q HistoryQ
 		SELECT time_bucket(%s, observed_at, TIMESTAMP '%s') AS bucket,
 		       avg(%s), min(%s), max(%s)
 		FROM iot_telemetry_history
-		WHERE did = $1 AND module_instance = $2 AND identifier = $3
+		WHERE tenant_id = $1 AND did = $2 AND module_instance = $3 AND identifier = $4
 		  AND observed_at BETWEEN %s AND %s
 		GROUP BY bucket
 		ORDER BY bucket ASC`, bucket, utcBucketOrigin, valueExpr, valueExpr, valueExpr, fromLit, toLit)
-	rows, err := s.pool.Query(ctx, query, did, q.ModuleInstance, q.Identifier)
+	rows, err := s.pool.Query(ctx, query, tenant, did, q.ModuleInstance, q.Identifier)
 	if err != nil {
 		return nil, fmt.Errorf("query telemetry history aggregate: %w", err)
 	}
@@ -142,12 +154,11 @@ func (s *TimeseriesPG) queryAggregate(ctx context.Context, did int64, q HistoryQ
 	return points, nil
 }
 
-// sqlTimestampLiteral 把已解析时间格式化为无时区时间字面量（统一 UTC 墙钟，微秒精度）。
+// sqlTimestampLiteral 把已解析时间转成 UTC 墙钟字面量（微秒精度）。
 func sqlTimestampLiteral(t time.Time) string {
 	return "TIMESTAMP '" + t.UTC().Format("2006-01-02 15:04:05.000000") + "'"
 }
 
-// utcBucketOrigin 让按天/小时的聚合桶对齐 UTC 整点。
 const utcBucketOrigin = "2000-01-01 00:00:00.000000"
 
 func historyBucketSQL(interval string) (string, bool) {

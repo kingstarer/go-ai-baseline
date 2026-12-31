@@ -9,30 +9,69 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"go-ai-baseline/internal/access"
 	"go-ai-baseline/internal/thingmodel"
 )
 
 var productCodeRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
 
 // Service 承载产品/设备/遥测的业务校验与编排。
-// models 是内置物模型模板；每个产品创建时复制出自己的物模型快照，并缓存在 modelCache（按产品 ID）。
+// models 是内置物模型模板；每个产品创建时复制出自己的物模型快照，并缓存在 modelCache（按租户、产品 ID）。
 type Service struct {
-	store       BusinessStore
-	ts          TimeseriesStore
-	history     *historyWriter
-	models      *thingmodel.Registry
-	modelCache  sync.Map // productID(int64) -> *thingmodel.Registry
-	modelEditMu sync.Mutex
+	store           BusinessStore
+	ts              TimeseriesStore
+	runtime         RuntimeStore
+	auth            AuthStore
+	adapters        *access.Registry
+	history         *historyWriter
+	models          *thingmodel.Registry
+	modelCache      sync.Map // modelKey -> *thingmodel.Registry
+	modelEditMu     sync.RWMutex
+	deviceOperation [64]sync.Mutex
 }
 
 func NewService(store BusinessStore, ts TimeseriesStore, models *thingmodel.Registry) *Service {
-	return &Service{
+	s := &Service{
 		store:   store,
 		ts:      ts,
 		history: newHistoryWriter(ts, nil),
 		models:  models,
 	}
+	s.runtime, _ = store.(RuntimeStore)
+	s.auth, _ = store.(AuthStore)
+	return s
+}
+
+// lockDeviceOperation groups local operations on a communication root. Device
+// deletion/disable then cannot race an in-process adapter call on that root.
+func (s *Service) lockDeviceOperation(ctx context.Context, did int64) (func(), error) {
+	dev, err := s.store.GetDevice(ctx, did)
+	if err != nil {
+		return nil, err
+	}
+	lock := &s.deviceOperation[dev.RootID%int64(len(s.deviceOperation))]
+	lock.Lock()
+	return lock.Unlock, nil
+}
+
+// SetAdapters installs the immutable registry before starting HTTP.
+func (s *Service) SetAdapters(registry *access.Registry) { s.adapters = registry }
+
+func (s *Service) Adapters() []access.Info {
+	return append([]access.Info{{Code: access.ManualCode, Name: "Manual"}}, s.adapters.List()...)
+}
+
+func requirePermission(ctx context.Context, permission string) error {
+	principal, ok := PrincipalFromContext(ctx)
+	if !ok || principal.TenantID <= 0 {
+		return newError(CodeUnauthorized, "tenant identity is required")
+	}
+	if !principal.HasPermission(permission) {
+		return newError(CodeForbidden, "permission %s is required", permission)
+	}
+	return nil
 }
 
 // FlushHistory 等待异步历史写入队列清空；测试与退出时使用。
@@ -52,6 +91,11 @@ func (s *Service) Templates() []thingmodel.ModelSummary {
 
 // ModelDetail 返回产品自有物模型的完整定义（产品与物模型 1:1）。
 func (s *Service) ModelDetail(ctx context.Context, productID int64) (thingmodel.ModelDetail, error) {
+	if err := requirePermission(ctx, PermRead); err != nil {
+		return thingmodel.ModelDetail{}, err
+	}
+	s.modelEditMu.RLock()
+	defer s.modelEditMu.RUnlock()
 	product, err := s.store.GetProduct(ctx, productID)
 	if err != nil {
 		return thingmodel.ModelDetail{}, err
@@ -63,9 +107,12 @@ func (s *Service) ModelDetail(ctx context.Context, productID int64) (thingmodel.
 	return detailFromRegistry(reg, product)
 }
 
-// registryForProduct 加载并缓存产品自有物模型（模型定义创建后不再变化）。
+type modelKey struct{ tenant, product int64 }
+
+// registryForProduct is called with the model lock held and after product authorization.
 func (s *Service) registryForProduct(ctx context.Context, productID int64) (*thingmodel.Registry, error) {
-	if cached, ok := s.modelCache.Load(productID); ok {
+	key := modelKey{TenantIDFromContext(ctx), productID}
+	if cached, ok := s.modelCache.Load(key); ok {
 		return cached.(*thingmodel.Registry), nil
 	}
 	definition, err := s.store.GetProductModel(ctx, productID)
@@ -76,7 +123,7 @@ func (s *Service) registryForProduct(ctx context.Context, productID int64) (*thi
 	if err != nil {
 		return nil, fmt.Errorf("load thing model for product %d: %w", productID, err)
 	}
-	actual, _ := s.modelCache.LoadOrStore(productID, reg)
+	actual, _ := s.modelCache.LoadOrStore(key, reg)
 	return actual.(*thingmodel.Registry), nil
 }
 
@@ -85,6 +132,7 @@ func (s *Service) registryForProduct(ctx context.Context, productID int64) (*thi
 // CreateProductInput 创建产品：templateId 选择内置模板，产品据此获得自己的物模型（modelId = code）；
 // params 按模板模型的 productParams 校验并补必填默认值，省略时按空对象处理（必填项须有 default）。
 type CreateProductInput struct {
+	AdapterCode string         `json:"adapterCode"`
 	Code        string         `json:"code"`
 	Name        string         `json:"name"`
 	TemplateID  string         `json:"templateId"`
@@ -93,6 +141,9 @@ type CreateProductInput struct {
 }
 
 func (s *Service) ListProducts(ctx context.Context) ([]Product, error) {
+	if err := requirePermission(ctx, PermRead); err != nil {
+		return nil, err
+	}
 	products, err := s.store.ListProducts(ctx)
 	if err != nil {
 		return nil, err
@@ -104,16 +155,26 @@ func (s *Service) ListProducts(ctx context.Context) ([]Product, error) {
 }
 
 func (s *Service) CreateProduct(ctx context.Context, in CreateProductInput) (Product, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return Product{}, err
+	}
 	in.Code = strings.TrimSpace(in.Code)
 	in.Name = strings.TrimSpace(in.Name)
 	in.TemplateID = strings.TrimSpace(in.TemplateID)
 	in.Description = strings.TrimSpace(in.Description)
+	in.AdapterCode = strings.TrimSpace(in.AdapterCode)
+	if _, ok := s.adapters.Lookup(in.AdapterCode); !ok && in.AdapterCode != access.ManualCode {
+		return Product{}, newError(CodeInvalidRequest, "unknown adapterCode %q", in.AdapterCode)
+	}
 
 	if !productCodeRe.MatchString(in.Code) {
 		return Product{}, newError(CodeInvalidRequest, "code must match %s", productCodeRe)
 	}
-	if in.Name == "" {
-		return Product{}, newError(CodeInvalidRequest, "name is required")
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
+		return Product{}, newError(CodeInvalidRequest, "name must contain 1 to 100 characters")
+	}
+	if utf8.RuneCountInString(in.Description) > 255 {
+		return Product{}, newError(CodeInvalidRequest, "description must have at most 255 characters")
 	}
 	if !s.models.HasModel(in.TemplateID) {
 		return Product{}, newError(CodeInvalidRequest, "unknown templateId %q", in.TemplateID)
@@ -133,6 +194,7 @@ func (s *Service) CreateProduct(ctx context.Context, in CreateProductInput) (Pro
 	}
 	return s.store.CreateProduct(ctx, Product{
 		Code:        in.Code,
+		AdapterCode: in.AdapterCode,
 		Name:        in.Name,
 		ModelID:     in.Code,
 		Description: in.Description,
@@ -150,6 +212,11 @@ type UpdateProductInput struct {
 
 // UpdateProduct 修改产品名称、描述与产品参数；code 与物模型（产品自有）创建后不可改。
 func (s *Service) UpdateProduct(ctx context.Context, id int64, in UpdateProductInput) (Product, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return Product{}, err
+	}
+	s.modelEditMu.Lock()
+	defer s.modelEditMu.Unlock()
 	if in.Name == nil && in.Description == nil && in.Params == nil {
 		return Product{}, newError(CodeInvalidRequest, "name, description or params is required")
 	}
@@ -160,13 +227,16 @@ func (s *Service) UpdateProduct(ctx context.Context, id int64, in UpdateProductI
 	name := p.Name
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
-		if name == "" {
-			return Product{}, newError(CodeInvalidRequest, "name must not be empty")
+		if name == "" || utf8.RuneCountInString(name) > 100 {
+			return Product{}, newError(CodeInvalidRequest, "name must contain 1 to 100 characters")
 		}
 	}
 	description := p.Description
 	if in.Description != nil {
 		description = strings.TrimSpace(*in.Description)
+		if utf8.RuneCountInString(description) > 255 {
+			return Product{}, newError(CodeInvalidRequest, "description must have at most 255 characters")
+		}
 	}
 	params := p.Params
 	if in.Params != nil {
@@ -185,10 +255,15 @@ func (s *Service) UpdateProduct(ctx context.Context, id int64, in UpdateProductI
 
 // DeleteProduct 删除产品（自有物模型随产品级联删除）；仍有设备挂在其下时由 store 返回 conflict。
 func (s *Service) DeleteProduct(ctx context.Context, id int64) error {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return err
+	}
+	s.modelEditMu.Lock()
+	defer s.modelEditMu.Unlock()
 	if err := s.store.DeleteProduct(ctx, id); err != nil {
 		return err
 	}
-	s.modelCache.Delete(id)
+	s.modelCache.Delete(modelKey{TenantIDFromContext(ctx), id})
 	return nil
 }
 
@@ -202,6 +277,9 @@ type CreateDeviceInput struct {
 }
 
 func (s *Service) ListDevices(ctx context.Context) ([]Device, error) {
+	if err := requirePermission(ctx, PermRead); err != nil {
+		return nil, err
+	}
 	devices, err := s.store.ListDevices(ctx)
 	if err != nil {
 		return nil, err
@@ -213,17 +291,20 @@ func (s *Service) ListDevices(ctx context.Context) ([]Device, error) {
 }
 
 func (s *Service) CreateDevice(ctx context.Context, in CreateDeviceInput) (Device, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return Device{}, err
+	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.SN = strings.TrimSpace(in.SN)
 
 	if in.ProductID <= 0 {
 		return Device{}, newError(CodeInvalidRequest, "productId is required")
 	}
-	if in.Name == "" {
-		return Device{}, newError(CodeInvalidRequest, "name is required")
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 {
+		return Device{}, newError(CodeInvalidRequest, "name must contain 1 to 100 characters")
 	}
-	if in.SN == "" {
-		return Device{}, newError(CodeInvalidRequest, "sn is required")
+	if in.SN == "" || utf8.RuneCountInString(in.SN) > 128 {
+		return Device{}, newError(CodeInvalidRequest, "sn must contain 1 to 128 characters")
 	}
 
 	product, err := s.store.GetProduct(ctx, in.ProductID)
@@ -231,13 +312,18 @@ func (s *Service) CreateDevice(ctx context.Context, in CreateDeviceInput) (Devic
 		return Device{}, err
 	}
 	if in.ParentID != nil {
-		if _, err := s.store.GetDevice(ctx, *in.ParentID); err != nil {
+		parent, err := s.store.GetDevice(ctx, *in.ParentID)
+		if err != nil {
 			return Device{}, err
+		}
+		if parent.AdapterCode != product.AdapterCode {
+			return Device{}, newError(CodeConflict, "parent uses a different adapter")
 		}
 	}
 	dev, err := s.store.CreateDevice(ctx, Device{
 		ProductID:   in.ProductID,
 		ProductName: product.Name,
+		AdapterCode: product.AdapterCode,
 		ModelID:     product.ModelID,
 		Name:        in.Name,
 		SN:          in.SN,
@@ -249,9 +335,14 @@ func (s *Service) CreateDevice(ctx context.Context, in CreateDeviceInput) (Devic
 	return dev, nil
 }
 
-// GetDevice 返回设备及其全部遥测最新值。
+// GetDevice returns the device and current model telemetry.
 func (s *Service) GetDevice(ctx context.Context, id int64) (Device, []TelemetryValue, error) {
-	dev, err := s.store.GetDevice(ctx, id)
+	if err := requirePermission(ctx, PermRead); err != nil {
+		return Device{}, nil, err
+	}
+	s.modelEditMu.RLock()
+	defer s.modelEditMu.RUnlock()
+	dev, product, model, err := s.loadDeviceModel(ctx, id)
 	if err != nil {
 		return Device{}, nil, err
 	}
@@ -259,10 +350,13 @@ func (s *Service) GetDevice(ctx context.Context, id int64) (Device, []TelemetryV
 	if err != nil {
 		return Device{}, nil, err
 	}
-	if latest == nil {
-		latest = []TelemetryValue{}
+	visible := make([]TelemetryValue, 0, len(latest))
+	for _, v := range latest {
+		if _, ok := model.LookupTelemetry(product.ModelID, v.ModuleInstance, v.Identifier, product.Params); ok {
+			visible = append(visible, v)
+		}
 	}
-	return dev, latest, nil
+	return dev, visible, nil
 }
 
 // UpdateDeviceInput 是设备局部更新的字段；nil 表示不修改。
@@ -271,8 +365,16 @@ type UpdateDeviceInput struct {
 	LifecycleState *int16  `json:"lifecycleState"`
 }
 
-// UpdateDevice 修改设备名称与生命周期状态（1 启用、2 停用）。
+// UpdateDevice 修改设备名称和生命周期状态。
 func (s *Service) UpdateDevice(ctx context.Context, id int64, in UpdateDeviceInput) (Device, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return Device{}, err
+	}
+	unlock, err := s.lockDeviceOperation(ctx, id)
+	if err != nil {
+		return Device{}, err
+	}
+	defer unlock()
 	if in.Name == nil && in.LifecycleState == nil {
 		return Device{}, newError(CodeInvalidRequest, "name or lifecycleState is required")
 	}
@@ -284,8 +386,8 @@ func (s *Service) UpdateDevice(ctx context.Context, id int64, in UpdateDeviceInp
 	name := dev.Name
 	if in.Name != nil {
 		name = strings.TrimSpace(*in.Name)
-		if name == "" {
-			return Device{}, newError(CodeInvalidRequest, "name must not be empty")
+		if name == "" || utf8.RuneCountInString(name) > 100 {
+			return Device{}, newError(CodeInvalidRequest, "name must contain 1 to 100 characters")
 		}
 	}
 	state := dev.LifecycleState
@@ -302,70 +404,110 @@ func (s *Service) UpdateDevice(ctx context.Context, id int64, in UpdateDeviceInp
 // DeleteDevice 删除设备（业务库设备与最新值随之删除）；时序库历史保留到保留期整块清理。
 // 仍有子设备时由 store 返回 conflict。
 func (s *Service) DeleteDevice(ctx context.Context, id int64) error {
-	return s.store.DeleteDevice(ctx, id)
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return err
+	}
+	unlock, err := s.lockDeviceOperation(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	dev, err := s.store.GetDevice(ctx, id)
+	if err != nil {
+		return err
+	}
+	if err := s.store.DeleteDevice(ctx, id); err != nil {
+		return err
+	}
+	if a, ok := s.adapters.Lookup(dev.AdapterCode); ok {
+		a.Forget(targetFor(dev, TenantIDFromContext(ctx)))
+	}
+	return nil
 }
 
 // ---- 遥测 ----
 
 type TelemetryInput struct {
-	ModuleInstance string     `json:"moduleInstance"`
-	Identifier     string     `json:"identifier"`
-	Value          any        `json:"value"`
-	ObservedAt     *time.Time `json:"observedAt,omitempty"`
+	ModuleInstance string `json:"moduleInstance"`
+	Identifier     string `json:"identifier"`
+	Value          any    `json:"value"`
 }
 
 // ReportTelemetry 按设备所属产品的物模型校验遥测项，写入最新值（并按历史策略写历史）。
 func (s *Service) ReportTelemetry(ctx context.Context, did int64, inputs []TelemetryInput) (int, error) {
-	dev, err := s.store.GetDevice(ctx, did)
+	return s.reportManualAt(ctx, did, inputs, time.Now().UTC())
+}
+
+func (s *Service) reportManualAt(ctx context.Context, did int64, inputs []TelemetryInput, now time.Time) (int, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return 0, err
+	}
+	unlock, err := s.lockDeviceOperation(ctx, did)
 	if err != nil {
 		return 0, err
 	}
-	product, err := s.store.GetProduct(ctx, dev.ProductID)
+	defer unlock()
+	s.modelEditMu.RLock()
+	defer s.modelEditMu.RUnlock()
+	dev, product, reg, err := s.loadDeviceModel(ctx, did)
 	if err != nil {
 		return 0, err
+	}
+	if dev.LifecycleState != LifecycleEnabled {
+		return 0, newError(CodeConflict, "device_disabled")
+	}
+	if dev.RootID != dev.ID {
+		root, err := s.store.GetDevice(ctx, dev.RootID)
+		if err != nil {
+			return 0, err
+		}
+		if root.LifecycleState != LifecycleEnabled {
+			return 0, newError(CodeConflict, "root_disabled")
+		}
+	}
+	if dev.AdapterCode != access.ManualCode {
+		return 0, newError(CodeUnsupported, "manual telemetry requires the manual adapter")
 	}
 	if len(inputs) == 0 {
 		return 0, newError(CodeInvalidRequest, "items must not be empty")
 	}
-	reg, err := s.registryForProduct(ctx, product.ID)
-	if err != nil {
-		return 0, err
-	}
-
-	now := time.Now().UTC()
 	samples := make([]TelemetrySample, 0, len(inputs))
+	seen := make(map[access.Point]bool, len(inputs))
 	for _, in := range inputs {
 		in.ModuleInstance = strings.TrimSpace(in.ModuleInstance)
 		in.Identifier = strings.TrimSpace(in.Identifier)
-
+		point := access.Point{ModuleInstance: in.ModuleInstance, Identifier: in.Identifier, Category: access.Telemetry}
+		if seen[point] {
+			return 0, newError(CodeInvalidRequest, "duplicate sample %s.%s", in.ModuleInstance, in.Identifier)
+		}
+		seen[point] = true
 		fn, ok := reg.LookupTelemetry(product.ModelID, in.ModuleInstance, in.Identifier, product.Params)
 		if !ok {
-			return 0, newError(CodeUnknownTelemetry,
-				"unknown telemetry %s.%s for model %s", in.ModuleInstance, in.Identifier, product.ModelID)
+			return 0, newError(CodeUnknownTelemetry, "unknown telemetry %s.%s", in.ModuleInstance, in.Identifier)
 		}
 		sample, err := buildSample(in, fn, reg)
 		if err != nil {
 			return 0, err
 		}
-		sample.ObservedAt = now
-		if in.ObservedAt != nil && !in.ObservedAt.IsZero() {
-			sample.ObservedAt = in.ObservedAt.UTC()
-		}
+		sample.Category, sample.ObservedAt, sample.ReceivedAt = access.Telemetry, now, now
+		sample.Source, sample.Reporter = access.SourceManual, access.ReporterOperator
 		sample.History = historyPolicy(fn)
+		sample.OnlineEvent = onlineEvent(reg, product, point, sample, 0)
 		samples = append(samples, sample)
 	}
-
 	rows, err := s.store.SaveSamples(ctx, did, samples)
 	if err != nil {
 		return 0, err
 	}
-	// 业务事务已提交；历史候选行投递到异步写入队列，失败不影响本次上报。
 	s.history.enqueue(rows)
 	return len(samples), nil
 }
 
 // HistoryTelemetry 按时间范围与粒度查询设备历史遥测；时间条件由时序库实现写成 SQL 字面量。
 func (s *Service) HistoryTelemetry(ctx context.Context, did int64, q HistoryQuery) (HistoryResult, error) {
+	if err := requirePermission(ctx, PermRead); err != nil {
+		return HistoryResult{}, err
+	}
 	q.ModuleInstance = strings.TrimSpace(q.ModuleInstance)
 	q.Identifier = strings.TrimSpace(q.Identifier)
 	q.Interval = strings.TrimSpace(q.Interval)
@@ -383,15 +525,9 @@ func (s *Service) HistoryTelemetry(ctx context.Context, did int64, q HistoryQuer
 		return HistoryResult{}, newError(CodeInvalidRequest, "time span must not exceed 31 days")
 	}
 
-	dev, err := s.store.GetDevice(ctx, did)
-	if err != nil {
-		return HistoryResult{}, err
-	}
-	product, err := s.store.GetProduct(ctx, dev.ProductID)
-	if err != nil {
-		return HistoryResult{}, err
-	}
-	reg, err := s.registryForProduct(ctx, product.ID)
+	s.modelEditMu.RLock()
+	defer s.modelEditMu.RUnlock()
+	dev, product, reg, err := s.loadDeviceModel(ctx, did)
 	if err != nil {
 		return HistoryResult{}, err
 	}
@@ -498,49 +634,60 @@ func buildSample(in TelemetryInput, fn *thingmodel.Function, reg *thingmodel.Reg
 		return TelemetrySample{}, newError(CodeInvalidValue,
 			"value for %s.%s is invalid: %v", in.ModuleInstance, in.Identifier, err)
 	}
-	sample := TelemetrySample{ModuleInstance: in.ModuleInstance, Identifier: in.Identifier}
-	invalid := func() (TelemetrySample, error) {
+	typed, ok := toTypedValue(fn.DataType, in.Value)
+	if !ok {
 		return TelemetrySample{}, newError(CodeInvalidValue,
 			"value for %s.%s must be %s", in.ModuleInstance, in.Identifier, fn.DataType)
 	}
+	return TelemetrySample{
+		ModuleInstance: in.ModuleInstance,
+		Identifier:     in.Identifier,
+		Bool:           typed.Bool,
+		Long:           typed.Long,
+		Double:         typed.Double,
+		Str:            typed.Str,
+		JSON:           typed.JSON,
+	}, nil
+}
 
-	// 落库列映射：bool→bool_val；int32/int64/enum/date→long_val（date 为毫秒时间戳）；
-	// float/double→double_val；text→str_val；struct/array→json_val。
-	switch fn.DataType {
+// toTypedValue 按物模型数据类型把已校验的值映射到落库列：
+// bool→bool_val；int32/int64/enum/date→long_val（date 为毫秒时间戳）；
+// float/double→double_val；text→str_val；struct/array→json_val。
+func toTypedValue(dataType string, value any) (TypedValue, bool) {
+	switch dataType {
 	case "bool":
-		v, ok := in.Value.(bool)
+		v, ok := value.(bool)
 		if !ok {
-			return invalid()
+			return TypedValue{}, false
 		}
-		sample.Bool = &v
+		return TypedValue{Bool: &v}, true
 	case "int32", "int64", "enum", "date":
-		v, ok := toInt64(in.Value)
+		v, ok := toInt64(value)
 		if !ok {
-			return invalid()
+			return TypedValue{}, false
 		}
-		sample.Long = &v
+		return TypedValue{Long: &v}, true
 	case "float", "double":
-		v, ok := toFloat64(in.Value)
+		v, ok := toFloat64(value)
 		if !ok {
-			return invalid()
+			return TypedValue{}, false
 		}
-		sample.Double = &v
+		return TypedValue{Double: &v}, true
 	case "text":
-		v, ok := in.Value.(string)
+		v, ok := value.(string)
 		if !ok {
-			return invalid()
+			return TypedValue{}, false
 		}
-		sample.Str = &v
+		return TypedValue{Str: &v}, true
 	case "struct", "array":
-		raw, err := json.Marshal(in.Value)
+		raw, err := json.Marshal(value)
 		if err != nil {
-			return invalid()
+			return TypedValue{}, false
 		}
-		sample.JSON = raw
+		return TypedValue{JSON: raw}, true
 	default:
-		return invalid()
+		return TypedValue{}, false
 	}
-	return sample, nil
 }
 
 func toFloat64(v any) (float64, bool) {
@@ -575,7 +722,7 @@ func toInt64(v any) (int64, bool) {
 	case int64:
 		return n, true
 	case float64:
-		if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < math.MinInt64 || n > math.MaxInt64 {
+		if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) || n < math.MinInt64 || n >= -float64(math.MinInt64) {
 			return 0, false
 		}
 		return int64(n), true

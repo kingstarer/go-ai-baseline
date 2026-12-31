@@ -12,10 +12,11 @@
 | `internal/db` | `pgxpool` 连接与 Ping（5s 超时） |
 | `internal/migrate` | 两套内嵌 SQL 迁移执行与校验（业务 `sql/`、时序 `timeseries/`；checksum、禁止乱序、拒绝覆盖已有表） |
 | `internal/thingmodel` | 物模型加载与校验，spec `json` 内嵌在 `specs/`；遥测值 `ValidateTelemetryValue` |
+| `internal/access` | 标准请求、回执、接入注册表和有状态模拟协议。新增厂家参考 `ai/knowledge/device-access.md` |
 | `internal/iot` | 产品/设备/遥测领域模型：`Service`（规则、异步历史写入 `history.go`）+ `BusinessStore`（`store_pg.go`）+ `TimeseriesStore`（`timeseries_pg.go`） |
 | `internal/httpapi` | 路由、中间件、JSON 编解码、统一错误体；不写 SQL 和业务规则 |
 
-约束：`httpapi` 只依赖 `iot.Service`；`iot.Service` 只依赖 `BusinessStore` 与 `TimeseriesStore` 接口，不直接碰 `pgxpool`；跨库不 JOIN；领域错误用 `iot.Error{Code, Message}`，状态码映射集中在 `handlers.go`。细节见根 `ai/conventions.md`。
+约束：`httpapi` 只依赖 `iot.Service`；`iot.Service` 依赖 `BusinessStore`、`RuntimeStore`、`AuthStore` 和 `TimeseriesStore` 接口及模型、接入注册表，不直接碰 `pgxpool`；跨库不 JOIN；领域错误用 `iot.Error{Code, Message}`，状态码映射集中在 `handlers.go`。细节见根 `ai/conventions.md`。
 
 ## 命令
 
@@ -29,11 +30,11 @@ go run ./cmd/migrate   # 需 APP_DATABASE_URL 与 APP_TIMESERIES_URL
 go run ./cmd/server
 ```
 
-真实 PG / TimescaleDB 集成测试（会清空两个库的 `public` schema，只能指向专用测试库）：
+连接口令可用 `PGPASSWORD` 注入，演示初始化见根 README。真实 PG / TimescaleDB 集成测试（会清空两个库的 `public` schema，只能指向专用测试库）：
 
 ```bash
-TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/app_test?sslmode=disable' \
-TEST_TIMESERIES_URL='postgres://postgres:postgres@localhost:5432/app_timeseries_test?sslmode=disable' \
+TEST_DATABASE_URL='postgres://postgres@localhost:5432/app_test?sslmode=disable' \
+TEST_TIMESERIES_URL='postgres://postgres@localhost:5432/app_timeseries_test?sslmode=disable' \
 go test -p 1 ./...
 ```
 

@@ -1,7 +1,6 @@
 package iot
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"go-ai-baseline/internal/access"
 	"go-ai-baseline/internal/migrate"
 	"go-ai-baseline/internal/thingmodel"
 )
@@ -25,7 +25,7 @@ func integrationService(t *testing.T) (*Service, *pgxpool.Pool, *pgxpool.Pool) {
 	if url == "" || tsURL == "" {
 		t.Skip("TEST_DATABASE_URL or TEST_TIMESERIES_URL not set; skipping integration test")
 	}
-	ctx := context.Background()
+	ctx := adminContext(1)
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
 		t.Fatalf("connect business: %v", err)
@@ -52,6 +52,11 @@ func integrationService(t *testing.T) (*Service, *pgxpool.Pool, *pgxpool.Pool) {
 		t.Fatalf("load thing models: %v", err)
 	}
 	svc := NewService(NewPostgresStore(pool), NewTimeseriesPG(tsPool), reg)
+	adapters, err := access.NewRegistry(access.NewSimA(), access.NewSimB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.SetAdapters(adapters)
 	t.Cleanup(svc.Close)
 	return svc, pool, tsPool
 }
@@ -64,9 +69,9 @@ func historyTestBase() time.Time {
 
 func TestIntegrationDeviceTreeAndTelemetry(t *testing.T) {
 	svc, pool, tsPool := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
 		Code: "env-demo", Name: "Env Demo", TemplateID: "env_sensor",
 	})
 	if err != nil {
@@ -76,14 +81,14 @@ func TestIntegrationDeviceTreeAndTelemetry(t *testing.T) {
 		t.Fatalf("product.ModelID = %q, want product code %q (1:1)", product.ModelID, product.Code)
 	}
 	var storedModelID, storedModelName string
-	if err := pool.QueryRow(ctx, `SELECT model_id, definition->'model'->'name'->>'zh-CN' FROM iot_thing_model WHERE product_id = $1`,
+	if err := pool.QueryRow(ctx, `SELECT model_id, definition->'model'->'name'->>'en' FROM iot_thing_model WHERE product_id = $1`,
 		product.ID).Scan(&storedModelID, &storedModelName); err != nil {
 		t.Fatalf("query product thing model: %v", err)
 	}
-	if storedModelID != product.Code || storedModelName != "环境传感器" {
+	if storedModelID != product.Code || storedModelName != "Environment sensor" {
 		t.Fatalf("stored thing model = (%q, %q), want model id = code and template content", storedModelID, storedModelName)
 	}
-	if _, err := svc.CreateProduct(ctx, CreateProductInput{Code: "env-demo", Name: "dup", TemplateID: "env_sensor"}); err == nil {
+	if _, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "env-demo", Name: "dup", TemplateID: "env_sensor"}); err == nil {
 		t.Fatal("duplicate product code should fail")
 	} else {
 		var e *Error
@@ -125,18 +130,18 @@ func TestIntegrationDeviceTreeAndTelemetry(t *testing.T) {
 	}
 
 	observed := historyTestBase()
-	applied, err := svc.ReportTelemetry(ctx, child.ID, []TelemetryInput{
-		{ModuleInstance: "env_sensor", Identifier: "temperature", Value: 23.5, ObservedAt: &observed},
-		{ModuleInstance: "device", Identifier: "online", Value: true, ObservedAt: &observed},
-	})
+	applied, err := svc.reportManualAt(ctx, child.ID, []TelemetryInput{
+		{ModuleInstance: "env_sensor", Identifier: "temperature", Value: 23.5},
+		{ModuleInstance: "device", Identifier: "online", Value: true},
+	}, observed)
 	if err != nil || applied != 2 {
 		t.Fatalf("ReportTelemetry = %d, %v; want 2, nil", applied, err)
 	}
-	// 再上报一次（距上次 10 分钟，超过 temperature 的 300s 周期），验证最新值 upsert 与历史追加。
+	// 再上报一次（距上次 10 分钟且 temperature 改变），验证最新值 upsert 与历史追加。
 	later := observed.Add(10 * time.Minute)
-	if _, err := svc.ReportTelemetry(ctx, child.ID, []TelemetryInput{
-		{ModuleInstance: "env_sensor", Identifier: "temperature", Value: 24.25, ObservedAt: &later},
-	}); err != nil {
+	if _, err := svc.reportManualAt(ctx, child.ID, []TelemetryInput{
+		{ModuleInstance: "env_sensor", Identifier: "temperature", Value: 24.25},
+	}, later); err != nil {
 		t.Fatalf("second ReportTelemetry: %v", err)
 	}
 
@@ -190,7 +195,7 @@ func TestIntegrationDeviceTreeAndTelemetry(t *testing.T) {
 
 func TestIntegrationGetDeviceNotFound(t *testing.T) {
 	svc, _, _ := integrationService(t)
-	_, _, err := svc.GetDevice(context.Background(), 999999)
+	_, _, err := svc.GetDevice(adminContext(1), 999999)
 	if err == nil {
 		t.Fatal("expected not found")
 	}
@@ -202,9 +207,9 @@ func TestIntegrationGetDeviceNotFound(t *testing.T) {
 
 func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 	svc, _, _ := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "env-hist", Name: "Env Hist", TemplateID: "env_sensor"})
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "env-hist", Name: "Env Hist", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
@@ -219,9 +224,8 @@ func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 	}
 	report := func(module, id string, value any, sec int) {
 		t.Helper()
-		if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
-			ModuleInstance: module, Identifier: id, Value: value, ObservedAt: at(sec),
-		}}); err != nil {
+		if _, err := svc.reportManualAt(ctx, dev.ID, []TelemetryInput{{
+			ModuleInstance: module, Identifier: id, Value: value}}, *at(sec)); err != nil {
 			t.Fatalf("ReportTelemetry(%s.%s, %v): %v", module, id, value, err)
 		}
 		if err := svc.FlushHistory(ctx); err != nil {
@@ -243,16 +247,19 @@ func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 		return len(history(module, identifier, base.Add(-time.Hour), base.Add(2*time.Hour)).Points)
 	}
 
-	// mode=2（temperature）：间隔 300s 内不追加，达到间隔才追加。
+	// mode=2 signal_strength: 900-second interval; temperature uses mode=1.
+	report("device", "signal_strength", -80, 0)
+	report("device", "signal_strength", -79, 899)
+	if got := countHistory("device", "signal_strength"); got != 1 {
+		t.Fatalf("signal history within interval = %d, want 1", got)
+	}
+	report("device", "signal_strength", -78, 900)
+	if got := countHistory("device", "signal_strength"); got != 2 {
+		t.Fatalf("signal history at interval = %d, want 2", got)
+	}
 	report("env_sensor", "temperature", 20.0, 0)
-	report("env_sensor", "temperature", 21.0, 299)
-	if got := countHistory("env_sensor", "temperature"); got != 1 {
-		t.Fatalf("temperature history within interval = %d, want 1", got)
-	}
+	report("env_sensor", "temperature", 20.0, 299)
 	report("env_sensor", "temperature", 20.5, 300)
-	if got := countHistory("env_sensor", "temperature"); got != 2 {
-		t.Fatalf("temperature history at interval = %d, want 2", got)
-	}
 
 	// mode=1（online）：值变化才追加；最新值始终刷新。
 	report("device", "online", true, 0)
@@ -332,9 +339,9 @@ func TestIntegrationHistoryPolicyAndQueries(t *testing.T) {
 
 func TestIntegrationUpdateAndDelete(t *testing.T) {
 	svc, pool, tsPool := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "env-del", Name: "Env Del", TemplateID: "env_sensor"})
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "env-del", Name: "Env Del", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
@@ -453,11 +460,11 @@ func TestIntegrationUpdateAndDelete(t *testing.T) {
 
 func TestIntegrationProductParamsAndMultiInstance(t *testing.T) {
 	svc, pool, _ := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{
-		Code: "screen-demo", Name: "Screen Demo", TemplateID: "screen",
-		Params: map[string]any{"outputCount": 2, "mediaFormats": []any{"mp4", "jpg"}},
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
+		Code: "screen-demo", Name: "Screen Demo", TemplateID: "sending_card",
+		Params: map[string]any{"outputCount": 2, "maxResolutionWidth": json.Number("3840")},
 	})
 	if err != nil {
 		t.Fatalf("CreateProduct(screen): %v", err)
@@ -465,16 +472,16 @@ func TestIntegrationProductParamsAndMultiInstance(t *testing.T) {
 	if got := paramInt(product.Params["outputCount"]); got != 2 {
 		t.Fatalf("product params = %#v, want outputCount 2", product.Params)
 	}
-	var storedCount, storedFormats string
-	if err := pool.QueryRow(ctx, `SELECT params->>'outputCount', params->'mediaFormats'::text FROM iot_product WHERE id = $1`,
-		product.ID).Scan(&storedCount, &storedFormats); err != nil {
+	var storedCount, storedWidth string
+	if err := pool.QueryRow(ctx, `SELECT params->>'outputCount', params->>'maxResolutionWidth' FROM iot_product WHERE id = $1`,
+		product.ID).Scan(&storedCount, &storedWidth); err != nil {
 		t.Fatalf("query product params: %v", err)
 	}
-	if storedCount != "2" || !strings.Contains(storedFormats, "mp4") {
-		t.Fatalf("stored params = (%q, %q), want outputCount 2 and mediaFormats", storedCount, storedFormats)
+	if storedCount != "2" || storedWidth != "3840" {
+		t.Fatalf("stored params = (%q, %q), want outputCount 2 and maxResolutionWidth", storedCount, storedWidth)
 	}
-	if _, err := svc.CreateProduct(ctx, CreateProductInput{
-		Code: "screen-bad", Name: "Bad", TemplateID: "screen", Params: map[string]any{"outputCount": 9},
+	if _, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
+		Code: "screen-bad", Name: "Bad", TemplateID: "sending_card", Params: map[string]any{"outputCount": 17},
 	}); errorCode(err) != CodeInvalidRequest {
 		t.Fatalf("CreateProduct(bad params) error = %v, want invalid_request", err)
 	}
@@ -517,10 +524,10 @@ func TestIntegrationProductParamsAndMultiInstance(t *testing.T) {
 
 func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 	svc, _, tsPool := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{
-		Code: "screen-agg", Name: "屏聚合", TemplateID: "screen",
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
+		Code: "screen-agg", Name: "屏聚合", TemplateID: "sending_card",
 		Params: map[string]any{"outputCount": json.Number("1")},
 	})
 	if err != nil {
@@ -534,9 +541,8 @@ func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 	report := func(identifier string, value any, offset time.Duration) {
 		t.Helper()
 		at := base.Add(offset)
-		if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
-			ModuleInstance: "output:1", Identifier: identifier, Value: value, ObservedAt: &at,
-		}}); err != nil {
+		if _, err := svc.reportManualAt(ctx, dev.ID, []TelemetryInput{{
+			ModuleInstance: "output:1", Identifier: identifier, Value: value}}, at); err != nil {
 			t.Fatalf("ReportTelemetry(%s): %v", identifier, err)
 		}
 		if err := svc.FlushHistory(ctx); err != nil {
@@ -555,7 +561,7 @@ func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("aggregate HistoryTelemetry: %v", err)
 	}
-	if agg.Interval != HistoryInterval5m || agg.DataType != "int32" || len(agg.Points) != 2 {
+	if agg.Interval != HistoryInterval5m || agg.DataType != "float" || len(agg.Points) != 2 {
 		t.Fatalf("aggregate result = %+v, want 2 buckets", agg)
 	}
 	p0, p1 := agg.Points[0], agg.Points[1]
@@ -575,8 +581,8 @@ func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 	if raw.Interval != HistoryIntervalRaw || len(raw.Points) != 3 {
 		t.Fatalf("raw result = %+v, want 3 points", raw)
 	}
-	if raw.Points[0].Value != int64(10) || raw.Points[1].Value != int64(20) || raw.Points[2].Value != int64(30) {
-		t.Fatalf("raw values = %+v, want int64 10,20,30 in long_val", raw.Points)
+	if raw.Points[0].Value != 10.0 || raw.Points[1].Value != 20.0 || raw.Points[2].Value != 30.0 {
+		t.Fatalf("raw values = %+v, want float 10,20,30 in double_val", raw.Points)
 	}
 	state, err := svc.HistoryTelemetry(ctx, dev.ID, HistoryQuery{
 		ModuleInstance: "output:1", Identifier: "screen_state", From: from, To: to,
@@ -592,10 +598,10 @@ func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 	tsStore := NewTimeseriesPG(tsPool)
 	rows := make([]TelemetryHistoryRow, 0, 1001)
 	for i := 0; i < 1001; i++ {
-		v := int64(i)
-		rows = append(rows, TelemetryHistoryRow{
+		v := float64(i % 100)
+		rows = append(rows, TelemetryHistoryRow{TenantID: 1, ReceivedAt: base, Source: 3, Reporter: 3,
 			Did: dev.ID, ModuleInstance: "output:1", Identifier: "brightness",
-			Long: &v, ObservedAt: base.Add(time.Duration(i) * time.Second),
+			Double: &v, ObservedAt: base.Add(time.Duration(i) * time.Second),
 			History: HistoryPolicy{Mode: 1},
 		})
 	}
@@ -611,9 +617,9 @@ func TestIntegrationHistoryAggregationAndLimits(t *testing.T) {
 
 func TestIntegrationHistoryChunkPruning(t *testing.T) {
 	svc, _, tsPool := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-prune", Name: "传感", TemplateID: "env_sensor"})
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-prune", Name: "传感", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
@@ -625,8 +631,8 @@ func TestIntegrationHistoryChunkPruning(t *testing.T) {
 	a, b := 20.0, 30.0
 	ts := NewTimeseriesPG(tsPool)
 	if err := ts.AppendHistory(ctx, []TelemetryHistoryRow{
-		{Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &a, ObservedAt: base},
-		{Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &b, ObservedAt: base.Add(24 * time.Hour)},
+		{TenantID: 1, ReceivedAt: base, Source: 3, Reporter: 3, Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &a, ObservedAt: base},
+		{TenantID: 1, ReceivedAt: base, Source: 3, Reporter: 3, Did: dev.ID, ModuleInstance: "env_sensor", Identifier: "temperature", Double: &b, ObservedAt: base.Add(24 * time.Hour)},
 	}); err != nil {
 		t.Fatalf("AppendHistory: %v", err)
 	}
@@ -685,9 +691,9 @@ func TestIntegrationHistoryChunkPruning(t *testing.T) {
 
 func TestIntegrationThingModelEditAndReset(t *testing.T) {
 	svc, pool, _ := integrationService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-edit-pg", Name: "PG编辑", TemplateID: "env_sensor"})
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-edit-pg", Name: "PG编辑", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct: %v", err)
 	}
@@ -745,9 +751,8 @@ func TestIntegrationThingModelEditAndReset(t *testing.T) {
 	}
 
 	at := historyTestBase()
-	if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
-		ModuleInstance: "custom_telemetry", Identifier: "voltage", Value: json.Number("12.5"), ObservedAt: &at,
-	}}); err != nil {
+	if _, err := svc.reportManualAt(ctx, dev.ID, []TelemetryInput{{
+		ModuleInstance: "custom_telemetry", Identifier: "voltage", Value: json.Number("12.5")}}, at); err != nil {
 		t.Fatalf("ReportTelemetry custom: %v", err)
 	}
 	if err := svc.FlushHistory(ctx); err != nil {
@@ -778,7 +783,7 @@ func TestIntegrationThingModelEditAndReset(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT definition::text FROM iot_thing_model WHERE product_id = $1`, product.ID).Scan(&rawAfter); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(rawAfter, "custom_telemetry") || strings.Contains(rawAfter, `"origin": "custom"`) {
+	if strings.Contains(rawAfter, `"custom_telemetry"`) || strings.Contains(rawAfter, `"origin": "custom"`) {
 		t.Fatalf("definition after reset still has custom data: %s", rawAfter)
 	}
 	if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
@@ -801,5 +806,57 @@ func paramInt(v any) int {
 		return int(i)
 	default:
 		return 0
+	}
+}
+
+func TestIntegrationTelemetryReuseAfterReset(t *testing.T) {
+	svc, _, _ := integrationService(t)
+	ctx := adminContext(1)
+	p, device := runtimeDevice(t, svc, ctx, "reuse-point", access.ManualCode, "sending_card", nil)
+	add := func(identifier, dataType, unit string) error {
+		_, err := svc.EditThingModel(ctx, p.ID, ThingModelEditInput{
+			Op: "add", Kind: "telemetry", ModuleID: "output", Identifier: identifier,
+			Name: testNames(identifier, identifier, identifier), DataType: dataType, Unit: unit,
+			SourceMode: thingmodel.SourceModeDeviceOnly,
+			History:    &thingmodel.History{Mode: intPtr(thingmodel.HistoryModeOnChange)},
+		})
+		return err
+	}
+	for _, key := range []string{"level", "unused"} {
+		if err := add(key, "double", "%"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := historyTestBase()
+	if _, err := svc.reportManualAt(ctx, device.ID, []TelemetryInput{{ModuleInstance: "output:2", Identifier: "level", Value: 12.5}}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FlushHistory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	outputs := func(n int) {
+		params := map[string]any{"outputCount": n}
+		if _, err := svc.UpdateProduct(ctx, p.ID, UpdateProductInput{Params: &params}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outputs(1)
+	for range 2 {
+		if _, err := svc.ResetThingModel(ctx, p.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertCode(t, add("level", "int32", "%"), CodeConflict)
+	assertCode(t, add("level", "double", "s"), CodeConflict)
+	if err := add("unused", "int32", "s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := add("level", "double", "%"); err != nil {
+		t.Fatal(err)
+	}
+	outputs(2)
+	hist, err := svc.HistoryTelemetry(ctx, device.ID, HistoryQuery{ModuleInstance: "output:2", Identifier: "level", From: at.Add(-time.Minute), To: at.Add(time.Minute), Interval: HistoryInterval5m})
+	if err != nil || len(hist.Points) != 1 || hist.Points[0].Avg == nil || *hist.Points[0].Avg != 12.5 {
+		t.Fatalf("restored aggregate %+v: %v", hist, err)
 	}
 }

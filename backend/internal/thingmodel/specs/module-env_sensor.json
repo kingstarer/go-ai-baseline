@@ -2,29 +2,17 @@
   "schemaVersion": 1,
   "moduleId": "env_sensor",
   "instances": { "kind": "SINGLE" },
-  "revision": "2026-12-21",
+  "revision": "2026-12-31",
   "languages": ["zh-CN", "en", "th"],
-  "name": { "zh-CN": "环境传感模块", "en": "Environment sensing module", "th": "โมดูลตรวจจับสภาพแวดล้อม" },
-  "description": "温湿度采集。",
+  "name": { "zh-CN": "环境探头", "en": "Environment sensor", "th": "เซ็นเซอร์สิ่งแวดล้อม" },
+  "description": "温湿度/光照探头特有项：温度、湿度、光照",
+  "properties": [
+    {"identifier": "sample_interval", "name": {"zh-CN": "采样周期", "en": "Sampling interval", "th": "ช่วงเวลาการเก็บตัวอย่าง"}, "dataType": "int32", "unit": "s", "specs": {"min": 5, "max": 300}, "sourceMode": "device_only", "valueSource": "device_report", "accessMode": "readWrite", "writeMode": "desired"}
+  ],
   "telemetry": [
-    {
-      "sourceMode": "device_only",
-      "identifier": "temperature",
-      "name": { "zh-CN": "温度", "en": "Temperature", "th": "อุณหภูมิ" },
-      "dataType": "double",
-      "unit": "°C",
-      "specs": { "min": -40, "max": 125 },
-      "history": { "mode": 2, "intervalSeconds": 300 }
-    },
-    {
-      "sourceMode": "device_only",
-      "identifier": "humidity",
-      "name": { "zh-CN": "湿度", "en": "Humidity", "th": "ความชื้น" },
-      "dataType": "double",
-      "unit": "%",
-      "specs": { "min": 0, "max": 100 },
-      "history": { "mode": 2, "intervalSeconds": 300 }
-    }
+    { "sourceMode": "device_only", "identifier": "temperature", "name": { "zh-CN": "温度", "en": "Temperature", "th": "อุณหภูมิ" }, "dataType": "double", "unit": "°C", "specs": { "min": -40, "max": 150 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "humidity", "name": { "zh-CN": "湿度", "en": "Humidity", "th": "ความชื้น" }, "dataType": "double", "unit": "%", "specs": { "min": 0, "max": 100 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "illuminance", "name": { "zh-CN": "光照", "en": "Illuminance", "th": "ความสว่าง" }, "dataType": "double", "specs": { "min": 0 }, "history": { "mode": 1 } }
   ],
   "services": [],
   "events": []

@@ -1,234 +1,197 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
-import { iotApi, type ModelSummary, type Product } from '../api/iot'
+import { hasPermission } from '../api/auth'
+import { errorText } from '../api/http'
+import { iotApi, type Adapter, type ModelSummary, type Product, type ProductParamDef } from '../api/iot'
+import ModelValueInput from '../components/ModelValueInput.vue'
+import { parseValue, valueDraft, type ValueDraft } from '../modelValues'
+import { adapterLabel, displayValue, modelLabel } from '../presentation'
 
+const canMaintain = computed(() => hasPermission('iot:write'))
 const products = ref<Product[]>([])
 const templates = ref<ModelSummary[]>([])
+const adapters = ref<Adapter[]>([])
 const error = ref('')
 const notice = ref('')
 const busy = ref(false)
-const form = reactive({ code: '', name: '', templateId: '', description: '', paramsJson: '' })
-const editingId = ref<number | null>(null)
-const editForm = reactive({ name: '', description: '', paramsJson: '' })
+const loading = ref(true)
+const formOpen = ref(false)
+const form = reactive({ code: '', name: '', templateId: '', adapterCode: '', description: '' })
+const drafts = reactive<Record<string, ValueDraft>>({})
+const editing = ref<Product | null>(null)
+const editParams = ref<ProductParamDef[]>([])
+const editDrafts = reactive<Record<string, ValueDraft>>({})
+const editForm = reactive({ name: '', description: '' })
+let editRequest = 0
 
-const selectedTemplate = computed(() => templates.value.find((t) => t.id === form.templateId) ?? null)
+const selectedTemplate = computed(() => templates.value.find((item) => item.id === form.templateId))
+const createParams = computed(() => selectedTemplate.value?.productParams ?? [])
 
-function parseParamsJson(raw: string): Record<string, unknown> {
-  const text = raw.trim()
-  if (!text) return {}
-  const parsed: unknown = JSON.parse(text)
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('产品参数必须是 JSON 对象，如 {"outputCount": 2}')
+function resetDrafts(target: Record<string, ValueDraft>, definitions: ProductParamDef[], values?: Record<string, unknown>) {
+  for (const key of Object.keys(target)) delete target[key]
+  for (const definition of definitions) {
+    target[definition.key] = valueDraft(values ? values[definition.key] : definition.default)
   }
-  return parsed as Record<string, unknown>
 }
 
-function label(name: Record<string, string>) {
-  return name['zh-CN'] || name.en || Object.values(name)[0] || ''
-}
+watch(createParams, (definitions) => resetDrafts(drafts, definitions))
 
-const templateOptions = computed(() => templates.value.map((m) => ({ id: m.id, text: label(m.name) })))
+function collectParams(definitions: ProductParamDef[], values: Record<string, ValueDraft>) {
+  const pairs = definitions.map((definition) => [definition.key, parseValue(values[definition.key], definition, false)] as const)
+  return Object.fromEntries(pairs.filter(([, value]) => value !== undefined))
+}
 
 async function load() {
   error.value = ''
+  loading.value = true
   try {
-    const [t, p] = await Promise.all([iotApi.listThingModelTemplates(), iotApi.listProducts()])
-    templates.value = t.templates
-    products.value = p.products
-    if (!form.templateId && templates.value.length > 0) {
-      form.templateId = templates.value[0].id
-    }
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    const [t, a, p] = await Promise.all([
+      canMaintain.value ? iotApi.listThingModelTemplates() : null,
+      iotApi.listAdapters(), iotApi.listProducts(),
+    ])
+    templates.value = t?.templates ?? []
+    adapters.value = a.adapters ?? []
+    products.value = p.products ?? []
+  } catch (err) {
+    error.value = errorText(err, '无法加载产品')
+  } finally {
+    loading.value = false
+  }
+}
+
+function startCreate() {
+  stopEdit()
+  error.value = ''
+  notice.value = ''
+  Object.assign(form, { code: '', name: '', description: '', templateId: templates.value[0]?.id ?? '', adapterCode: adapters.value[0]?.code ?? '' })
+  resetDrafts(drafts, createParams.value)
+  formOpen.value = true
+}
+
+async function startEdit(product: Product) {
+  formOpen.value = false
+  notice.value = ''
+  error.value = ''
+  editing.value = null
+  busy.value = true
+  const request = ++editRequest
+  try {
+    const { model } = await iotApi.getProductThingModel(product.id)
+    if (request !== editRequest) return
+    editParams.value = model.productParams ?? []
+    editForm.name = product.name
+    editForm.description = product.description
+    resetDrafts(editDrafts, editParams.value, product.params ?? {})
+    editing.value = product
+  } catch (err) {
+    error.value = errorText(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+function stopEdit() {
+  editRequest += 1
+  editing.value = null
+}
+
+async function mutate(action: () => Promise<void>, message: string) {
+  if (!canMaintain.value || busy.value) return
+  busy.value = true
+  error.value = ''
+  notice.value = ''
+  try {
+    await action()
+    notice.value = message
+    products.value = (await iotApi.listProducts()).products ?? []
+  } catch (err) {
+    error.value = errorText(err)
+  } finally {
+    busy.value = false
   }
 }
 
 async function submit() {
-  busy.value = true
-  error.value = ''
-  notice.value = ''
-  try {
-    let params: Record<string, unknown>
-    try {
-      params = parseParamsJson(form.paramsJson)
-    } catch (e) {
-      error.value = e instanceof Error ? e.message : '产品参数 JSON 不合法'
-      return
-    }
-    await iotApi.createProduct({
-      code: form.code,
-      name: form.name,
-      templateId: form.templateId,
-      description: form.description,
-      params,
-    })
-    form.code = ''
-    form.name = ''
-    form.description = ''
-    form.paramsJson = ''
-    await load()
-    notice.value = '产品已创建'
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '创建失败'
-  } finally {
-    busy.value = false
-  }
+  await mutate(async () => {
+    await iotApi.createProduct({ ...form, code: form.code.trim(), name: form.name.trim(), params: collectParams(createParams.value, drafts) })
+    formOpen.value = false
+  }, '产品已创建')
 }
 
-function startEdit(p: Product) {
-  editingId.value = p.id
-  editForm.name = p.name
-  editForm.description = p.description
-  editForm.paramsJson = JSON.stringify(p.params ?? {})
-  notice.value = ''
+async function save() {
+  const product = editing.value
+  if (!product) return
+  await mutate(async () => {
+    await iotApi.updateProduct(product.id, { ...editForm, name: editForm.name.trim(), params: collectParams(editParams.value, editDrafts) })
+    stopEdit()
+  }, '产品已保存')
 }
 
-function cancelEdit() {
-  editingId.value = null
-}
-
-async function saveEdit(p: Product) {
-  error.value = ''
-  notice.value = ''
-  if (!editForm.name.trim()) {
-    error.value = '产品名称不能为空'
-    return
-  }
-  let params: Record<string, unknown>
-  try {
-    params = parseParamsJson(editForm.paramsJson)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '产品参数 JSON 不合法'
-    return
-  }
-  busy.value = true
-  try {
-    const res = await iotApi.updateProduct(p.id, {
-      name: editForm.name,
-      description: editForm.description,
-      params,
-    })
-    editingId.value = null
-    await load()
-    notice.value = `已保存产品「${res.product.name}」`
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '保存失败'
-  } finally {
-    busy.value = false
-  }
-}
-
-async function removeProduct(p: Product) {
-  error.value = ''
-  notice.value = ''
-  if (!window.confirm(`确认删除产品「${p.name}」？其物模型会一并删除。`)) return
-  busy.value = true
-  try {
-    await iotApi.deleteProduct(p.id)
-    if (editingId.value === p.id) editingId.value = null
-    await load()
-    notice.value = `已删除产品「${p.name}」`
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '删除失败'
-  } finally {
-    busy.value = false
-  }
+async function removeProduct(product: Product) {
+  if (!window.confirm('确认删除产品「' + product.name + '」及它的物模型？')) return
+  await mutate(async () => {
+    await iotApi.deleteProduct(product.id)
+    if (editing.value?.id === product.id) stopEdit()
+  }, '产品已删除')
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <section class="panel">
-    <h1>产品</h1>
-    <p class="hint">
-      产品与物模型一对一：每个产品拥有自己的物模型（创建时从内置模板复制，产品编码即物模型 ID），可到
-      <RouterLink to="/thing-models">物模型</RouterLink> 页查看。设备挂在产品下；产品下仍有设备时不能删除。
-    </p>
-
-    <form class="form-row" @submit.prevent="submit">
-      <input v-model="form.code" placeholder="编码，如 sensor-01" required />
-      <input v-model="form.name" placeholder="名称" required />
-      <select v-model="form.templateId" required>
-        <option v-for="m in templateOptions" :key="m.id" :value="m.id">{{ m.text }}（{{ m.id }}）</option>
-      </select>
-      <input v-model="form.description" placeholder="描述（可选）" />
-      <input
-        v-model="form.paramsJson"
-        class="param-input"
-        placeholder="产品参数 JSON（可选）"
-        title='例：{"outputCount": 2, "mediaFormats": ["mp4", "jpg"]}'
-      />
-      <button type="submit" :disabled="busy">创建产品</button>
+  <div class="page-stack">
+    <div class="page-heading">
+      <div><h1>产品</h1><p>选择物模型模板和接入方式，管理同类设备的参数。</p></div>
+      <button v-if="canMaintain" type="button" class="primary" :disabled="busy || loading" @click="startCreate">创建产品</button>
+    </div>
+    <form v-if="formOpen && canMaintain" class="panel edit-card" @submit.prevent="submit">
+      <div class="section-heading"><h2>创建产品</h2><button type="button" :disabled="busy" @click="formOpen = false">取消</button></div>
+      <div class="form-grid">
+        <label class="field-stack"><span>产品名称</span><input v-model="form.name" required /></label>
+        <label class="field-stack"><span>产品编码</span><input v-model="form.code" placeholder="例如 sensor-01" required /></label>
+        <label class="field-stack"><span>物模型模板</span><select v-model="form.templateId" required><option v-for="item in templates" :key="item.id" :value="item.id">{{ modelLabel(item.name) }}（{{ item.id }}）</option></select></label>
+        <label class="field-stack"><span>接入方式</span><select v-model="form.adapterCode" required><option v-for="item in adapters" :key="item.code" :value="item.code">{{ item.name }}（{{ item.code }}）</option></select><small>创建后固定。</small></label>
+        <label class="field-stack field-wide"><span>描述</span><input v-model="form.description" /></label>
+      </div>
+      <template v-if="createParams.length">
+        <h3>产品参数</h3>
+        <div class="form-grid">
+          <ModelValueInput v-for="item in createParams" :key="item.key" v-model="drafts[item.key]" :field="item" :required="item.required && item.default === undefined" />
+        </div>
+      </template>
+      <button class="primary" type="submit" :disabled="busy || !form.adapterCode || !form.templateId">保存产品</button>
     </form>
-    <p class="hint">
-      产品参数留空时按模板默认值；示例：<code>{"outputCount": 2, "mediaFormats": ["mp4", "jpg"]}</code>
-    </p>
-    <p v-if="selectedTemplate && selectedTemplate.productParams.length > 0" class="hint">
-      模板产品参数：
-      <span v-for="param in selectedTemplate.productParams" :key="param.key">
-        {{ param.key }}（{{ param.dataType }}<template v-if="param.required">，必填</template
-        ><template v-if="param.default !== undefined">，默认 {{ JSON.stringify(param.default) }}</template
-        >）
-      </span>
-    </p>
-    <p class="hint">「物模型模板」仅用于初始化，创建后该产品拥有独立的物模型定义；产品参数按模板 productParams 校验并补默认值。</p>
-
-    <p v-if="error" class="error">{{ error }}</p>
-    <p v-if="notice" class="notice">{{ notice }}</p>
-
-    <table class="table">
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>编码</th>
-          <th>名称</th>
-          <th>物模型</th>
-          <th>产品参数</th>
-          <th>描述</th>
-          <th>操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="p in products" :key="p.id">
-          <td>{{ p.id }}</td>
-          <td>{{ p.code }}</td>
-          <template v-if="editingId === p.id">
-            <td><input v-model="editForm.name" placeholder="名称" /></td>
-            <td>
-              {{ p.modelId }} <span class="muted">（不可改）</span>
-            </td>
-            <td><input v-model="editForm.paramsJson" placeholder="产品参数 JSON" title='例：{"outputCount": 2}' /></td>
-            <td><input v-model="editForm.description" placeholder="描述（可选）" /></td>
-            <td>
-              <div class="row-actions">
-                <button type="button" :disabled="busy" @click="saveEdit(p)">保存</button>
-                <button type="button" @click="cancelEdit">取消</button>
-              </div>
-            </td>
-          </template>
-          <template v-else>
-            <td>{{ p.name }}</td>
-            <td>
-              <RouterLink :to="{ path: '/thing-models', query: { product: String(p.id) } }">
-                {{ p.modelId }}
-              </RouterLink>
-            </td>
-            <td>{{ JSON.stringify(p.params ?? {}) }}</td>
-            <td>{{ p.description || '—' }}</td>
-            <td>
-              <div class="row-actions">
-                <button type="button" @click="startEdit(p)">编辑</button>
-                <button type="button" class="danger" :disabled="busy" @click="removeProduct(p)">删除</button>
-              </div>
-            </td>
-          </template>
-        </tr>
-        <tr v-if="products.length === 0">
-          <td colspan="7" class="muted">暂无产品</td>
-        </tr>
-      </tbody>
-    </table>
-  </section>
+    <form v-if="editing && canMaintain" class="panel edit-card" @submit.prevent="save">
+      <div class="section-heading"><h2>编辑 {{ editing.name }}</h2><button type="button" :disabled="busy" @click="stopEdit">取消</button></div>
+      <p class="hint">{{ editing.code }} · {{ adapterLabel(editing.adapterCode, adapters) }}</p>
+      <div class="form-grid">
+        <label class="field-stack"><span>产品名称</span><input v-model="editForm.name" required /></label>
+        <label class="field-stack"><span>描述</span><input v-model="editForm.description" /></label>
+        <ModelValueInput v-for="item in editParams" :key="item.key" v-model="editDrafts[item.key]" :field="item" :required="item.required && item.default === undefined" />
+      </div>
+      <button type="submit" class="primary" :disabled="busy">保存修改</button>
+    </form>
+    <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <section class="panel">
+      <div class="section-heading"><h2>产品列表</h2><button type="button" :disabled="busy || loading" @click="load">刷新列表</button></div>
+      <p v-if="loading" class="empty" role="status">正在加载产品…</p>
+      <p v-else-if="!products.length && !error" class="empty">暂无产品</p>
+      <div v-else-if="products.length" class="table-scroll">
+        <table class="table">
+          <thead><tr><th>名称 / 编码</th><th>接入</th><th>物模型</th><th>产品参数</th><th v-if="canMaintain">操作</th></tr></thead>
+          <tbody>
+            <tr v-for="product in products" :key="product.id">
+              <td><strong>{{ product.name }}</strong><small class="cell-note">{{ product.code }}</small><small v-if="product.description" class="cell-note">{{ product.description }}</small></td>
+              <td>{{ adapterLabel(product.adapterCode, adapters) }}</td>
+              <td><RouterLink :to="{ name: 'thing-models', query: { product: product.id } }">{{ product.modelId }}</RouterLink></td>
+              <td><template v-if="Object.keys(product.params ?? {}).length"><small v-for="(value, key) in product.params" :key="key" class="cell-note"><code>{{ key }}</code> {{ displayValue(value) }}</small></template><template v-else>—</template></td>
+              <td v-if="canMaintain"><div class="row-actions"><button type="button" :disabled="busy" @click="startEdit(product)">编辑</button><button type="button" class="danger" :disabled="busy" @click="removeProduct(product)">删除</button></div></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
 </template>

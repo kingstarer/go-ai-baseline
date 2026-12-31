@@ -1,0 +1,730 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "device",
+  "instances": {
+    "kind": "SINGLE"
+  },
+  "revision": "2026-12-31",
+  "languages": [
+    "zh-CN",
+    "en",
+    "th"
+  ],
+  "name": {
+    "zh-CN": "设备通用模块",
+    "en": "Device common module",
+    "th": "โมดูลพื้นฐานของอุปกรณ์"
+  },
+  "description": "所有标准物模型共用的通用模块（类似 Matter 每台设备都有的 0 号根节点）。各模板共享设备标识、状态和诊断语义，每台设备一个实例，写作 device。",
+  "properties": [
+    {
+      "sourceMode": "derivable",
+      "identifier": "serial_number",
+      "name": {
+        "zh-CN": "设备序列号",
+        "en": "Serial number",
+        "th": "หมายเลขซีเรียลอุปกรณ์"
+      },
+      "mandatory": true,
+      "dataType": "text",
+      "specs": {
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "valueSource": "device_registry",
+      "description": {
+        "zh-CN": "取设备登记的序列号。",
+        "en": "Read the registered device serial number.",
+        "th": "อ่านหมายเลขซีเรียลที่ลงทะเบียนไว้"
+      }
+    },
+    {
+      "sourceMode": "derivable",
+      "identifier": "vendor",
+      "name": {
+        "zh-CN": "厂家",
+        "en": "Vendor",
+        "th": "ผู้ผลิต"
+      },
+      "mandatory": true,
+      "dataType": "text",
+      "specs": {
+        "maxLength": 32
+      },
+      "valueSource": "device_registry",
+      "description": {
+        "zh-CN": "厂家编码，经产品得到；名称按对象 ID 翻译",
+        "en": "Vendor code, obtained via the product; names are translated by object ID",
+        "th": "รหัสผู้ผลิต ได้จากผลิตภัณฑ์ ชื่อแปลตามรหัสออบเจ็กต์"
+      }
+    },
+    {
+      "sourceMode": "derivable",
+      "identifier": "product",
+      "name": {
+        "zh-CN": "产品",
+        "en": "Product",
+        "th": "ผลิตภัณฑ์"
+      },
+      "mandatory": true,
+      "dataType": "text",
+      "specs": {
+        "maxLength": 64
+      },
+      "valueSource": "device_registry",
+      "description": {
+        "zh-CN": "产品编码；能力挂在产品上",
+        "en": "Product code; capabilities are attached to the product",
+        "th": "รหัสผลิตภัณฑ์ ความสามารถผูกอยู่กับผลิตภัณฑ์"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "hardware_version",
+      "name": {
+        "zh-CN": "硬件版本",
+        "en": "Hardware version",
+        "th": "เวอร์ชันฮาร์ดแวร์"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 128
+      },
+      "valueSource": "device_report",
+      "description": {
+        "zh-CN": "设备注册或查询时上报一次，存最新值表；未知留空",
+        "en": "Reported once at device registration or query, stored in the latest-value table; left empty when unknown",
+        "th": "รายงานครั้งเดียวตอนลงทะเบียนหรือสอบถามอุปกรณ์ เก็บในตารางค่าล่าสุด ถ้าไม่ทราบจะเว้นว่าง"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "mac_address",
+      "name": {
+        "zh-CN": "MAC 地址",
+        "en": "MAC address",
+        "th": "ที่อยู่ MAC"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 17
+      },
+      "valueSource": "device_report",
+      "description": {
+        "zh-CN": "主网卡（出厂标签上印的那块）的 MAC，大写、冒号分隔，如 00:1A:2B:3C:4D:5E；运维按它对现场设备",
+        "en": "MAC of the primary network interface (the one printed on the factory label), uppercase, colon-separated, e.g. 00:1A:2B:3C:4D:5E; operations uses it to match field devices",
+        "th": "MAC ของอินเทอร์เฟซเครือข่ายหลัก (ที่พิมพ์บนป้ายโรงงาน) ตัวพิมพ์ใหญ่ คั่นด้วยจุดสองจุด เช่น 00:1A:2B:3C:4D:5E ฝ่ายซ่อมบำรุงใช้จับคู่อุปกรณ์หน้างาน"
+      }
+    }
+  ],
+  "telemetry": [
+    {
+      "sourceMode": "derivable",
+      "identifier": "online",
+      "name": {
+        "zh-CN": "在线状态",
+        "en": "Online status",
+        "th": "สถานะออนไลน์"
+      },
+      "mandatory": true,
+      "dataType": "bool",
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "依据设备观测或完整查询结果判定，变化原因见 online_changed。",
+        "en": "Derived from a device observation or complete query result. See online_changed for transitions.",
+        "th": "พิจารณาจากข้อมูลอุปกรณ์หรือผลการค้นหาที่สมบูรณ์ ดูการเปลี่ยนแปลงใน online_changed"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "firmware_version",
+      "name": {
+        "zh-CN": "固件版本",
+        "en": "Firmware version",
+        "th": "เวอร์ชันเฟิร์มแวร์"
+      },
+      "mandatory": true,
+      "dataType": "text",
+      "specs": {
+        "maxLength": 128
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "实际固件版本，随升级变化；产品功能的最低固件版本与它比较",
+        "en": "Actual firmware version, changes with upgrades; the minimum firmware version of product functions is compared against it",
+        "th": "เวอร์ชันเฟิร์มแวร์จริง เปลี่ยนตามการอัปเกรด ใช้เปรียบเทียบกับเวอร์ชันเฟิร์มแวร์ขั้นต่ำของฟังก์ชันผลิตภัณฑ์"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "app_version",
+      "name": {
+        "zh-CN": "应用软件版本",
+        "en": "App version",
+        "th": "เวอร์ชันซอฟต์แวร์แอป"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 128
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "设备应用软件版本，与固件版本分开。",
+        "en": "Device application version, independent of the firmware version.",
+        "th": "เวอร์ชันแอปพลิเคชันของอุปกรณ์ แยกจากเวอร์ชันเฟิร์มแวร์"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "device_time",
+      "name": {
+        "zh-CN": "设备当前时间",
+        "en": "Device time",
+        "th": "เวลาปัจจุบันของอุปกรณ์"
+      },
+      "dataType": "date",
+      "history": {
+        "mode": 0
+      },
+      "description": {
+        "zh-CN": "换算成 UTC 必须知道设备时区，不知道时区的值标无效、不存",
+        "en": "Converting to UTC requires the device time zone; values without a known time zone are marked invalid and not stored",
+        "th": "การแปลงเป็น UTC ต้องรู้เขตเวลาของอุปกรณ์ ค่าที่ไม่ทราบเขตเวลาถือเป็นโมฆะและไม่เก็บ"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "network_type",
+      "name": {
+        "zh-CN": "联网方式",
+        "en": "Network type",
+        "th": "ประเภทการเชื่อมต่อเครือข่าย"
+      },
+      "dataType": "enum",
+      "specs": {
+        "ref": "network_type"
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "设备当前用哪种网络连平台；运维判断掉线原因时看它",
+        "en": "Which network the device currently uses to reach the platform; operations checks it when diagnosing disconnections",
+        "th": "อุปกรณ์ใช้เครือข่ายใดเชื่อมต่อแพลตฟอร์มในขณะนี้ ฝ่ายซ่อมบำรุงดูรายการนี้เมื่อวิเคราะห์สาเหตุการหลุดการเชื่อมต่อ"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "ip_address",
+      "name": {
+        "zh-CN": "设备自报 IP",
+        "en": "Device-reported IP",
+        "th": "IP ที่อุปกรณ์รายงาน"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 45
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "设备自己看到的地址，经 NAT 时多为内网地址；平台采集的地址是 device.remote_ip，不是这一项",
+        "en": "The address as seen by the device itself, usually a private address behind NAT; the platform-collected address is device.remote_ip, not this item",
+        "th": "ที่อยู่ที่อุปกรณ์มองเห็น ผ่าน NAT มักเป็นที่อยู่เครือข่ายภายใน ที่อยู่ที่แพลตฟอร์มเก็บคือ device.remote_ip ไม่ใช่รายการนี้"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "remote_ip",
+      "name": {
+        "zh-CN": "平台采集 IP",
+        "en": "Platform-seen IP",
+        "th": "IP ที่แพลตฟอร์มมองเห็น"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 64
+      },
+      "history": {
+        "mode": 1
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "identifier": "signal_strength",
+      "name": {
+        "zh-CN": "信号强度",
+        "en": "Signal strength",
+        "th": "ความแรงสัญญาณ"
+      },
+      "dataType": "int32",
+      "unit": "dBm",
+      "specs": {
+        "min": -150,
+        "max": 0
+      },
+      "history": {
+        "mode": 2,
+        "intervalSeconds": 900
+      },
+      "description": {
+        "zh-CN": "只有无线联网（WiFi、移动网络）时有值；厂家只给格数或百分比的不换算、不入本项",
+        "en": "Only present on wireless connections (Wi-Fi, cellular); vendor-provided bars or percentages are not converted and not stored here",
+        "th": "มีค่าเฉพาะการเชื่อมต่อไร้สาย (Wi-Fi, เครือข่ายมือถือ) ค่าแท่งสัญญาณหรือเปอร์เซ็นต์จากผู้ผลิตไม่แปลงและไม่เก็บในรายการนี้"
+      }
+    }
+  ],
+  "services": [
+    {
+      "identifier": "reboot",
+      "name": {
+        "zh-CN": "重启",
+        "en": "Reboot",
+        "th": "รีสตาร์ท"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "reboot_delay",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "延迟为 0 表示立即重启。",
+        "en": "A delay of zero means reboot immediately.",
+        "th": "ค่าหน่วงเป็นศูนย์หมายถึงรีสตาร์ททันที"
+      }
+    },
+    {
+      "identifier": "sync_time",
+      "name": {
+        "zh-CN": "立即对时",
+        "en": "Set device time",
+        "th": "ตั้งเวลาอุปกรณ์"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "device_time",
+          "required": true
+        },
+        {
+          "ref": "time_zone",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "设置一次设备时间；配置 NTP 是另一个服务",
+        "en": "Sets the device time once; configuring NTP is another service",
+        "th": "ตั้งเวลาอุปกรณ์ครั้งเดียว การตั้งค่า NTP เป็นบริการแยกต่างหาก"
+      }
+    },
+    {
+      "identifier": "configure_ntp",
+      "name": {
+        "zh-CN": "配置网络对时",
+        "en": "Configure NTP",
+        "th": "ตั้งค่า NTP"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "ntp_server",
+          "required": true
+        },
+        {
+          "ref": "sync_interval",
+          "required": true
+        },
+        {
+          "ref": "time_zone",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "指定时间服务器和同步周期",
+        "en": "Specifies the time server and sync interval",
+        "th": "ระบุเซิร์ฟเวอร์เวลาและรอบการซิงก์"
+      }
+    },
+    {
+      "identifier": "query_status",
+      "name": {
+        "zh-CN": "查询状态",
+        "en": "Query status",
+        "th": "สอบถามสถานะ"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "query_fields",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "让设备立即上报指定遥测，结果按遥测写最新值；设备没回的字段不补默认值",
+        "en": "Asks the device to report the specified telemetry immediately; results are written to latest values as telemetry; fields the device does not return get no defaults",
+        "th": "สั่งให้อุปกรณ์รายงานค่าตรวจวัดที่ระบุทันที ผลลัพธ์เขียนเป็นค่าล่าสุดตามค่าตรวจวัด ฟิลด์ที่อุปกรณ์ไม่ตอบกลับไม่เติมค่าเริ่มต้น"
+      }
+    }
+  ],
+  "events": [
+    {
+      "identifier": "online_changed",
+      "name": {
+        "zh-CN": "上下线",
+        "en": "Online status changed",
+        "th": "สถานะออนไลน์เปลี่ยนแปลง"
+      },
+      "mandatory": true,
+      "type": "info",
+      "params": [
+        {
+          "ref": "online",
+          "required": true
+        },
+        {
+          "ref": "reason",
+          "required": true
+        }
+      ],
+      "description": {
+        "zh-CN": "平台判定上下线时写，记原因；在线状态本身是遥测 online",
+        "en": "Written when the platform determines an online/offline change, with the reason; the online status itself is the telemetry online",
+        "th": "เขียนเมื่อแพลตฟอร์มตัดสินว่าสถานะออนไลน์เปลี่ยน พร้อมบันทึกเหตุผล สถานะออนไลน์เป็นค่าตรวจวัด online"
+      }
+    },
+    {
+      "identifier": "device_error",
+      "name": {
+        "zh-CN": "设备故障",
+        "en": "Device error",
+        "th": "ข้อผิดพลาดของอุปกรณ์"
+      },
+      "type": "error",
+      "params": [
+        {
+          "ref": "error_code",
+          "required": true
+        },
+        {
+          "ref": "error_message",
+          "required": false
+        }
+      ],
+      "description": {
+        "zh-CN": "按厂家错误码判断，文案只用来显示；不推断何时恢复",
+        "en": "Judged by vendor error codes; the text is for display only; recovery time is not inferred",
+        "th": "ตัดสินตามรหัสข้อผิดพลาดของผู้ผลิต ข้อความใช้เพื่อแสดงผลเท่านั้น ไม่คาดเดาว่าจะกลับมาปกติเมื่อใด"
+      }
+    },
+    {
+      "identifier": "device_started",
+      "name": {
+        "zh-CN": "设备启动",
+        "en": "Device started",
+        "th": "อุปกรณ์เริ่มทำงาน"
+      },
+      "type": "info",
+      "params": [
+        {
+          "ref": "boot_reason",
+          "required": true
+        }
+      ],
+      "description": {
+        "zh-CN": "设备每次开机后报一次，记启动原因，用来区分掉线是断网还是断电、重启（online_changed 只有平台这一侧的原因）。启动时间取事件的观测时间；运行时长按最近一次启动时间现算，不设一直变化的遥测",
+        "en": "Reported once after each power-on with the boot reason, to distinguish whether a disconnection was network loss, power loss, or reboot (online_changed only has the platform-side reason). Boot time is the event's observed time; uptime is computed from the latest boot time, no continuously-changing telemetry",
+        "th": "รายงานครั้งเดียวหลังเปิดเครื่องทุกครั้ง พร้อมเหตุผลการบูต เพื่อแยกว่าการหลุดเป็นเพราะเครือข่าย ไฟดับ หรือรีสตาร์ท (online_changed มีเฉพาะเหตุผลฝั่งแพลตฟอร์ม) เวลาบูตคือเวลาที่สังเกตของเหตุการณ์ ระยะเวลาทำงานคำนวณจากเวลาบูตล่าสุด ไม่มีค่าตรวจวัดที่เปลี่ยนตลอดเวลา"
+      }
+    }
+  ],
+  "fields": {
+    "online": {
+      "name": {
+        "zh-CN": "是否在线",
+        "en": "Online",
+        "th": "ออนไลน์"
+      },
+      "dataType": "bool"
+    },
+    "reason": {
+      "name": {
+        "zh-CN": "上下线原因",
+        "en": "Reason",
+        "th": "เหตุผล"
+      },
+      "dataType": "enum",
+      "specs": {
+        "ref": "online_reason"
+      }
+    },
+    "boot_reason": {
+      "name": {
+        "zh-CN": "启动原因",
+        "en": "Boot reason",
+        "th": "เหตุผลการบูต"
+      },
+      "dataType": "enum",
+      "specs": {
+        "ref": "boot_reason"
+      }
+    },
+    "device_time": {
+      "name": {
+        "zh-CN": "设备时间",
+        "en": "Device time",
+        "th": "เวลาอุปกรณ์"
+      },
+      "dataType": "date"
+    },
+    "time_zone": {
+      "name": {
+        "zh-CN": "时区",
+        "en": "Time zone",
+        "th": "เขตเวลา"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 64
+      },
+      "description": "IANA 时区名，如 Asia/Shanghai"
+    },
+    "reboot_delay": {
+      "name": {
+        "zh-CN": "延迟时间",
+        "en": "Delay",
+        "th": "เวลาหน่วง"
+      },
+      "dataType": "int64",
+      "unit": "ms",
+      "specs": {
+        "min": 0
+      }
+    },
+    "query_fields": {
+      "name": {
+        "zh-CN": "查询项",
+        "en": "Requested fields",
+        "th": "รายการที่สอบถาม"
+      },
+      "dataType": "array",
+      "specs": {
+        "item": {
+          "dataType": "text"
+        },
+        "minSize": 1
+      },
+      "description": "元素为遥测全名，如 output.brightness"
+    },
+    "ntp_server": {
+      "name": {
+        "zh-CN": "时间服务器",
+        "en": "NTP server",
+        "th": "เซิร์ฟเวอร์เวลา"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 255
+      }
+    },
+    "sync_interval": {
+      "name": {
+        "zh-CN": "同步周期",
+        "en": "Sync interval",
+        "th": "รอบการซิงก์"
+      },
+      "dataType": "int64",
+      "unit": "ms",
+      "specs": {
+        "min": 60000
+      }
+    },
+    "error_code": {
+      "name": {
+        "zh-CN": "错误码",
+        "en": "Error code",
+        "th": "รหัสข้อผิดพลาด"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 64
+      },
+      "description": "厂家原始错误码，原样保留"
+    },
+    "error_message": {
+      "name": {
+        "zh-CN": "错误描述",
+        "en": "Error message",
+        "th": "คำอธิบายข้อผิดพลาด"
+      },
+      "dataType": "text",
+      "specs": {
+        "maxLength": 512
+      }
+    }
+  },
+  "enums": {
+    "online_reason": [
+      {
+        "value": 1,
+        "code": "connected",
+        "name": {
+          "zh-CN": "连上",
+          "en": "Connected",
+          "th": "เชื่อมต่อแล้ว"
+        }
+      },
+      {
+        "value": 2,
+        "code": "device_report",
+        "name": {
+          "zh-CN": "设备观测",
+          "en": "Device observation",
+          "th": "ข้อมูลจากอุปกรณ์"
+        }
+      },
+      {
+        "value": 3,
+        "code": "client_disconnect",
+        "name": {
+          "zh-CN": "设备主动断开",
+          "en": "Disconnected by device",
+          "th": "อุปกรณ์ตัดการเชื่อมต่อเอง"
+        }
+      },
+      {
+        "value": 4,
+        "code": "keepalive_timeout",
+        "name": {
+          "zh-CN": "心跳超时",
+          "en": "Keepalive timeout",
+          "th": "หมดเวลา heartbeat"
+        }
+      },
+      {
+        "value": 5,
+        "code": "kicked",
+        "name": {
+          "zh-CN": "同一身份重复连接被踢",
+          "en": "Replaced by another connection",
+          "th": "ถูกไล่ออกเพราะมีการเชื่อมต่อใหม่ด้วยตัวตนเดียวกัน"
+        }
+      },
+      {
+        "value": 6,
+        "code": "device_unbound",
+        "name": {
+          "zh-CN": "设备已移除",
+          "en": "Device removed",
+          "th": "อุปกรณ์ถูกลบออก"
+        }
+      }
+    ],
+    "boot_reason": [
+      {
+        "value": 1,
+        "code": "power_on",
+        "name": {
+          "zh-CN": "上电（含断电后恢复）",
+          "en": "Power on",
+          "th": "เปิดไฟ (รวมกลับมาหลังไฟดับ)"
+        }
+      },
+      {
+        "value": 2,
+        "code": "software_reset",
+        "name": {
+          "zh-CN": "软件重启（含平台重启指令、本地重启）",
+          "en": "Software reset",
+          "th": "รีสตาร์ทซอฟต์แวร์ (รวมคำสั่งรีสตาร์ทจากแพลตฟอร์มและรีสตาร์ทในเครื่อง)"
+        }
+      },
+      {
+        "value": 3,
+        "code": "upgrade",
+        "name": {
+          "zh-CN": "升级后重启",
+          "en": "Restart after upgrade",
+          "th": "รีสตาร์ทหลังอัปเกรด"
+        }
+      },
+      {
+        "value": 4,
+        "code": "watchdog",
+        "name": {
+          "zh-CN": "看门狗复位或崩溃",
+          "en": "Watchdog reset or crash",
+          "th": "วอตช์ดอกรีเซ็ตหรือค้าง"
+        }
+      },
+      {
+        "value": 5,
+        "code": "unknown",
+        "name": {
+          "zh-CN": "未知",
+          "en": "Unknown",
+          "th": "ไม่ทราบ"
+        }
+      }
+    ],
+    "network_type": [
+      {
+        "value": 1,
+        "code": "ethernet",
+        "name": {
+          "zh-CN": "有线",
+          "en": "Ethernet",
+          "th": "แบบมีสาย"
+        }
+      },
+      {
+        "value": 2,
+        "code": "wifi",
+        "name": {
+          "zh-CN": "WiFi",
+          "en": "WiFi",
+          "th": "WiFi"
+        }
+      },
+      {
+        "value": 3,
+        "code": "cellular_4g",
+        "name": {
+          "zh-CN": "4G",
+          "en": "4G",
+          "th": "4G"
+        }
+      },
+      {
+        "value": 4,
+        "code": "cellular_5g",
+        "name": {
+          "zh-CN": "5G",
+          "en": "5G",
+          "th": "5G"
+        }
+      },
+      {
+        "value": 5,
+        "code": "other",
+        "name": {
+          "zh-CN": "其它",
+          "en": "Other",
+          "th": "อื่น ๆ"
+        }
+      }
+    ]
+  }
+}

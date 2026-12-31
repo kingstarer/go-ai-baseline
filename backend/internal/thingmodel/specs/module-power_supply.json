@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "power_supply",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "电源", "en": "Power supply", "th": "แหล่งจ่ายไฟ" },
+  "description": "电源特有项：电压、电流、温度、开关状态",
+  "telemetry": [
+    { "sourceMode": "device_only", "identifier": "output_voltage", "name": { "zh-CN": "输出电压", "en": "Output voltage", "th": "แรงดันเอาต์พุต" }, "dataType": "double", "specs": { "min": 0, "max": 1000 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "output_current", "name": { "zh-CN": "输出电流", "en": "Output current", "th": "กระแสเอาต์พุต" }, "dataType": "double", "specs": { "min": 0, "max": 1000 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "temperature", "name": { "zh-CN": "温度", "en": "Temperature", "th": "อุณหภูมิ" }, "dataType": "double", "unit": "°C", "specs": { "min": -40, "max": 150 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "switch_state", "name": { "zh-CN": "开关状态", "en": "Switch state", "th": "สถานะสวิตช์" }, "dataType": "enum", "specs": { "ref": "power_supply_switch_state" }, "history": { "mode": 1 } }
+  ],
+  "services": [],
+  "events": [],
+  "enums": {
+    "power_supply_switch_state": [
+      { "value": 1, "code": "on", "name": { "zh-CN": "开启", "en": "On", "th": "เปิด" } },
+      { "value": 2, "code": "off", "name": { "zh-CN": "关闭", "en": "Off", "th": "ปิด" } }
+    ]
+  }
+}

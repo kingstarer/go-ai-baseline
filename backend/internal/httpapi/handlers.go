@@ -3,11 +3,11 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"go-ai-baseline/internal/iot"
 )
@@ -225,19 +225,9 @@ func (h *handlers) historyTelemetry(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "moduleInstance and identifier are required")
 		return
 	}
-	rawFrom, rawTo := query.Get("from"), query.Get("to")
-	if rawFrom == "" || rawTo == "" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "from and to are required")
-		return
-	}
-	from, err := time.Parse(time.RFC3339, rawFrom)
+	from, to, err := parseTimeRange(r)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "from must be RFC3339")
-		return
-	}
-	to, err := time.Parse(time.RFC3339, rawTo)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "to must be RFC3339")
+		writeError(w, http.StatusBadRequest, iot.CodeInvalidRequest, err.Error())
 		return
 	}
 	q := iot.HistoryQuery{
@@ -268,7 +258,13 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	dec.UseNumber()
 	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(json.RawMessage)); err != io.EOF {
+		return errors.New("expected one JSON value")
+	}
+	return nil
 }
 
 func (h *handlers) handleError(w http.ResponseWriter, err error) {
@@ -283,11 +279,16 @@ func (h *handlers) handleError(w http.ResponseWriter, err error) {
 
 func statusForCode(code string) int {
 	switch code {
-	case iot.CodeInvalidRequest, iot.CodeUnknownTelemetry, iot.CodeInvalidValue:
+	case iot.CodeInvalidRequest, iot.CodeUnknownTelemetry, iot.CodeInvalidValue,
+		iot.CodeUnknownProperty, iot.CodePropertyNotWritable, iot.CodeUnknownService, iot.CodeUnknownEvent:
 		return http.StatusBadRequest
-	case iot.CodeConflict:
+	case iot.CodeUnauthorized, iot.CodeBadCredentials:
+		return http.StatusUnauthorized
+	case iot.CodeForbidden:
+		return http.StatusForbidden
+	case iot.CodeConflict, iot.CodeUnsupported:
 		return http.StatusConflict
-	case iot.CodeModelNotFound, iot.CodeProductNotFound, iot.CodeDeviceNotFound:
+	case iot.CodeModelNotFound, iot.CodeProductNotFound, iot.CodeDeviceNotFound, iot.CodeNotFound:
 		return http.StatusNotFound
 	default:
 		return http.StatusInternalServerError

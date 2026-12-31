@@ -60,8 +60,8 @@ func TestIntegrationRunAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunBusiness: %v", err)
 	}
-	if applied != 3 {
-		t.Fatalf("applied = %d, want 3", applied)
+	if applied != 4 {
+		t.Fatalf("applied = %d, want 4", applied)
 	}
 
 	applied, err = RunBusiness(ctx, pool)
@@ -74,11 +74,11 @@ func TestIntegrationRunAndVerify(t *testing.T) {
 
 	var count int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
-		WHERE table_schema = 'public' AND table_name IN ('iot_product', 'iot_thing_model', 'iot_device', 'iot_telemetry_latest')`).Scan(&count); err != nil {
+		WHERE table_schema = 'public' AND table_name IN ('iot_product', 'iot_thing_model', 'iot_device', 'iot_telemetry_latest','iot_device_desired','iot_service_call','iot_device_event')`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
-	if count != 4 {
-		t.Fatalf("business tables = %d, want 4", count)
+	if count != 7 {
+		t.Fatalf("business tables = %d, want 7", count)
 	}
 	var historyTable int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables
@@ -137,8 +137,8 @@ func TestIntegrationTimeseriesRunAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunTimeseries: %v", err)
 	}
-	if applied != 1 {
-		t.Fatalf("timeseries applied = %d, want 1", applied)
+	if applied != 2 {
+		t.Fatalf("timeseries applied = %d, want 2", applied)
 	}
 	applied, err = RunTimeseries(ctx, pool)
 	if err != nil || applied != 0 {
@@ -193,5 +193,38 @@ func TestIntegrationTimeseriesRunAndVerify(t *testing.T) {
 	}
 	if err := VerifyTimeseries(ctx, pool); err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("VerifyTimeseries after tamper = %v, want checksum mismatch", err)
+	}
+}
+
+func TestIntegrationTwoDatabaseMigrationRecovery(t *testing.T) {
+	business := testPool(t)
+	timeseries := testTimeseriesPool(t)
+	ctx := context.Background()
+	if _, err := timeseries.Exec(ctx, "CREATE TABLE test_migration_blocker (id bigint)"); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := RunBusiness(ctx, business); err != nil || count != 4 {
+		t.Fatalf("first business migration = %d, %v", count, err)
+	}
+	if _, err := RunTimeseries(ctx, timeseries); err == nil || !strings.Contains(err.Error(), "refusing to baseline") {
+		t.Fatalf("blocked timeseries migration = %v", err)
+	}
+	if err := VerifyBusiness(ctx, business); err != nil {
+		t.Fatalf("business state after timeseries failure: %v", err)
+	}
+	if err := VerifyTimeseries(ctx, timeseries); err == nil {
+		t.Fatal("timeseries startup verification passed after failed migration")
+	}
+	if _, err := timeseries.Exec(ctx, "DROP TABLE test_migration_blocker"); err != nil {
+		t.Fatal(err)
+	}
+	if count, err := RunBusiness(ctx, business); err != nil || count != 0 {
+		t.Fatalf("retried business migration = %d, %v", count, err)
+	}
+	if count, err := RunTimeseries(ctx, timeseries); err != nil || count != 2 {
+		t.Fatalf("retried timeseries migration = %d, %v", count, err)
+	}
+	if err := VerifyTimeseries(ctx, timeseries); err != nil {
+		t.Fatalf("timeseries state after retry: %v", err)
 	}
 }

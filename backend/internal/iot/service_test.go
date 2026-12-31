@@ -77,6 +77,19 @@ func (f *fakeStore) GetProductModel(_ context.Context, productID int64) ([]byte,
 	return def, nil
 }
 
+func (f *fakeStore) ObservedTelemetryKeys(ctx context.Context, productID int64) (map[string]bool, error) {
+	keys := make(map[string]bool)
+	for did, d := range f.devices {
+		if d.ProductID != productID || d.TenantID != TenantIDFromContext(ctx) {
+			continue
+		}
+		for _, v := range f.samples[did] {
+			keys[thingmodel.ModuleOf(v.ModuleInstance)+"."+v.Identifier] = true
+		}
+	}
+	return keys, nil
+}
+
 func (f *fakeStore) UpdateProductModel(_ context.Context, productID int64, definition []byte) error {
 	if _, ok := f.models[productID]; !ok {
 		return newError(CodeModelNotFound, "thing model for product %d not found", productID)
@@ -129,6 +142,7 @@ func (f *fakeStore) ListDevices(context.Context) ([]Device, error) {
 func (f *fakeStore) CreateDevice(_ context.Context, d Device) (Device, error) {
 	f.seq++
 	d.ID = f.seq
+	d.AdapterCode = f.products[d.ProductID].AdapterCode
 	if d.ParentID == nil {
 		d.RootID = d.ID
 	} else {
@@ -184,7 +198,7 @@ func (f *fakeStore) SaveSamples(_ context.Context, did int64, samples []Telemetr
 			continue
 		}
 		rows = append(rows, TelemetryHistoryRow{
-			Did:            did,
+			TenantID: 1, Did: did,
 			ModuleInstance: s.ModuleInstance,
 			Identifier:     s.Identifier,
 			Bool:           s.Bool,
@@ -226,11 +240,15 @@ func errorCode(err error) string {
 	return ""
 }
 
+func adminContext(tenant int64) context.Context {
+	return WithPrincipal(context.Background(), Principal{TenantID: tenant, Username: "demo", Permissions: []string{PermRead, PermWrite, PermServiceCall}})
+}
+
 func TestCreateProductValidation(t *testing.T) {
 	svc, _ := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	p, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	p, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct() error = %v", err)
 	}
@@ -239,9 +257,9 @@ func TestCreateProductValidation(t *testing.T) {
 	}
 
 	cases := []CreateProductInput{
-		{Code: "sensor-02", Name: "传感器", TemplateID: "nope"},
-		{Code: "Bad Code", Name: "传感器", TemplateID: "env_sensor"},
-		{Code: "sensor-03", Name: "  ", TemplateID: "env_sensor"},
+		{AdapterCode: "manual", Code: "sensor-02", Name: "传感器", TemplateID: "nope"},
+		{AdapterCode: "manual", Code: "Bad Code", Name: "传感器", TemplateID: "env_sensor"},
+		{AdapterCode: "manual", Code: "sensor-03", Name: "  ", TemplateID: "env_sensor"},
 	}
 	for _, in := range cases {
 		if _, err := svc.CreateProduct(ctx, in); errorCode(err) != CodeInvalidRequest {
@@ -252,9 +270,9 @@ func TestCreateProductValidation(t *testing.T) {
 
 func TestCreateDeviceAndReportTelemetry(t *testing.T) {
 	svc, store := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	if err != nil {
 		t.Fatalf("CreateProduct() error = %v", err)
 	}
@@ -281,8 +299,8 @@ func TestCreateDeviceAndReportTelemetry(t *testing.T) {
 	if samples[0].Double == nil || *samples[0].Double != 23.5 {
 		t.Fatalf("temperature sample = %+v", samples[0])
 	}
-	if samples[0].History.Mode != thingmodel.HistoryModeInterval || samples[0].History.Interval != 300*time.Second {
-		t.Fatalf("temperature history policy = %+v, want mode 2 / 300s", samples[0].History)
+	if samples[0].History.Mode != thingmodel.HistoryModeOnChange {
+		t.Fatalf("temperature history policy = %+v, want mode 1", samples[0].History)
 	}
 	if samples[1].Bool == nil || !*samples[1].Bool {
 		t.Fatalf("online sample = %+v", samples[1])
@@ -294,9 +312,9 @@ func TestCreateDeviceAndReportTelemetry(t *testing.T) {
 
 func TestChildDeviceInheritsRoot(t *testing.T) {
 	svc, _ := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, _ := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	product, _ := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	parent, _ := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "gateway", SN: "GW-001"})
 	child, err := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "child", SN: "CH-001", ParentID: &parent.ID})
 	if err != nil {
@@ -309,9 +327,9 @@ func TestChildDeviceInheritsRoot(t *testing.T) {
 
 func TestReportTelemetryErrors(t *testing.T) {
 	svc, _ := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, _ := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	product, _ := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	dev, _ := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "dev-1", SN: "SN-001"})
 
 	if _, err := svc.ReportTelemetry(ctx, 999, []TelemetryInput{{ModuleInstance: "env_sensor", Identifier: "temperature", Value: 1.0}}); errorCode(err) != CodeDeviceNotFound {
@@ -330,9 +348,9 @@ func TestReportTelemetryErrors(t *testing.T) {
 
 func TestUpdateDevice(t *testing.T) {
 	svc, _ := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, _ := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	product, _ := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	dev, _ := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "dev-1", SN: "SN-001"})
 
 	newName := "  网关一号  "
@@ -377,9 +395,9 @@ func TestUpdateDevice(t *testing.T) {
 
 func TestHistoryTelemetry(t *testing.T) {
 	svc, _, ts := newTestServiceWithTS(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, _ := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	product, _ := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	dev, _ := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "dev-1", SN: "SN-001"})
 	ts.points = []HistoryPoint{{T: 1766365200000, Value: 23.5}}
 
@@ -455,9 +473,9 @@ func TestHistoryTelemetry(t *testing.T) {
 
 func TestUpdateAndDeleteProduct(t *testing.T) {
 	svc, store := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, _ := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
+	product, _ := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器一号", TemplateID: "env_sensor"})
 	newName := "  环境传感器  "
 	newDesc := "  室内温湿度  "
 	updated, err := svc.UpdateProduct(ctx, product.ID, UpdateProductInput{Name: &newName, Description: &newDesc})
@@ -511,9 +529,9 @@ func TestUpdateAndDeleteProduct(t *testing.T) {
 
 func TestReportTelemetryMapsValuesToColumns(t *testing.T) {
 	svc, store := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
 		Code: "screen-01", Name: "屏", TemplateID: "screen",
 		Params: map[string]any{"outputCount": json.Number("1")},
 	})
@@ -542,8 +560,8 @@ func TestReportTelemetryMapsValuesToColumns(t *testing.T) {
 	if samples[1].Str == nil || *samples[1].Str != "1.2.3" {
 		t.Fatalf("text sample = %+v", samples[1])
 	}
-	if samples[2].Long == nil || *samples[2].Long != 50 {
-		t.Fatalf("int32 sample = %+v", samples[2])
+	if samples[2].Double == nil || *samples[2].Double != 50 {
+		t.Fatalf("float sample = %+v", samples[2])
 	}
 	if samples[3].Long == nil || *samples[3].Long != 1 {
 		t.Fatalf("enum sample = %+v", samples[3])
@@ -590,9 +608,8 @@ func TestReportTelemetryMapsValuesToColumns(t *testing.T) {
 		fn   *thingmodel.Function
 		in   any
 	}{
-		{"int32 fractional", fn, json.Number("1.5")},
-		{"int32 out of range", fn, json.Number("101")},
-		{"int32 not number", fn, "50"},
+		{"float out of range", fn, json.Number("101")},
+		{"float not number", fn, "50"},
 	}
 	for _, tc := range invalidCases {
 		if _, err := buildSample(TelemetryInput{ModuleInstance: "output:1", Identifier: tc.fn.Identifier, Value: tc.in}, tc.fn, reg); errorCode(err) != CodeInvalidValue {
@@ -603,9 +620,9 @@ func TestReportTelemetryMapsValuesToColumns(t *testing.T) {
 
 func TestHistoryWriterMode2ThrottleAndFailure(t *testing.T) {
 	svc, _, ts := newTestServiceWithTS(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, _ := svc.CreateProduct(ctx, CreateProductInput{Code: "sensor-01", Name: "传感器", TemplateID: "env_sensor"})
+	product, _ := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "sensor-01", Name: "传感器", TemplateID: "env_sensor"})
 	dev, _ := svc.CreateDevice(ctx, CreateDeviceInput{ProductID: product.ID, Name: "dev", SN: "SN-1"})
 	at := func(sec int) *time.Time {
 		v := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC).Add(time.Duration(sec) * time.Second)
@@ -613,21 +630,21 @@ func TestHistoryWriterMode2ThrottleAndFailure(t *testing.T) {
 	}
 	report := func(sec int) {
 		t.Helper()
-		if _, err := svc.ReportTelemetry(ctx, dev.ID, []TelemetryInput{{
-			ModuleInstance: "env_sensor", Identifier: "temperature", Value: json.Number("20.5"), ObservedAt: at(sec),
-		}}); err != nil {
+		if _, err := svc.reportManualAt(ctx, dev.ID, []TelemetryInput{{
+			ModuleInstance: "device", Identifier: "signal_strength", Value: json.Number("-80"),
+		}}, *at(sec)); err != nil {
 			t.Fatalf("ReportTelemetry(%d): %v", sec, err)
 		}
 	}
 	report(0)
-	report(299)
-	report(300)
+	report(899)
+	report(900)
 	report(100) // observed_at 倒退不写
 	if err := svc.FlushHistory(ctx); err != nil {
 		t.Fatalf("FlushHistory: %v", err)
 	}
 	if len(ts.rows) != 2 {
-		t.Fatalf("history rows = %d, want 2 (0s, 300s)", len(ts.rows))
+		t.Fatalf("history rows = %d, want 2 (0s, 900s)", len(ts.rows))
 	}
 
 	// 历史写入失败不影响上报，且只重试一次。
@@ -648,26 +665,26 @@ func TestHistoryWriterMode2ThrottleAndFailure(t *testing.T) {
 
 func TestProductParamsAndMultiInstanceTelemetry(t *testing.T) {
 	svc, _ := newTestService(t)
-	ctx := context.Background()
+	ctx := adminContext(1)
 
-	product, err := svc.CreateProduct(ctx, CreateProductInput{
-		Code:       "screen-01",
-		Name:       "双通道屏",
-		TemplateID: "screen",
-		Params:     map[string]any{"outputCount": json.Number("2"), "mediaFormats": []any{"mp4", "jpg"}},
+	product, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
+		Code:       "card-01",
+		Name:       "多路发送卡",
+		TemplateID: "sending_card",
+		Params:     map[string]any{"outputCount": json.Number("2"), "maxResolutionWidth": json.Number("3840")},
 	})
 	if err != nil {
 		t.Fatalf("CreateProduct(screen) error = %v", err)
 	}
-	if product.ModelID != "screen-01" {
-		t.Fatalf("product modelId = %q, want screen-01", product.ModelID)
+	if product.ModelID != "card-01" {
+		t.Fatalf("product modelId = %q, want card-01", product.ModelID)
 	}
 	if v, ok := product.Params["outputCount"].(json.Number); !ok || v.String() != "2" {
 		t.Fatalf("product params = %#v, want outputCount 2", product.Params)
 	}
 
 	// 缺省参数按默认值补齐；非法参数拒绝。
-	defaultProduct, err := svc.CreateProduct(ctx, CreateProductInput{Code: "screen-02", Name: "单通道屏", TemplateID: "screen"})
+	defaultProduct, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual", Code: "card-02", Name: "单路发送卡", TemplateID: "sending_card"})
 	if err != nil {
 		t.Fatalf("CreateProduct(default params) error = %v", err)
 	}
@@ -675,13 +692,13 @@ func TestProductParamsAndMultiInstanceTelemetry(t *testing.T) {
 		t.Fatalf("default product params = %#v, want outputCount 1", defaultProduct.Params)
 	}
 	for _, params := range []map[string]any{
-		{"outputCount": json.Number("5")},
+		{"outputCount": json.Number("17")},
 		{"outputCount": json.Number("0")},
 		{"unknown": json.Number("1")},
-		{"mediaFormats": []any{json.Number("1")}},
+		{"maxResolutionWidth": json.Number("-1")},
 	} {
-		if _, err := svc.CreateProduct(ctx, CreateProductInput{
-			Code: "screen-bad", Name: "坏参数", TemplateID: "screen", Params: params,
+		if _, err := svc.CreateProduct(ctx, CreateProductInput{AdapterCode: "manual",
+			Code: "card-bad", Name: "坏卡", TemplateID: "sending_card", Params: params,
 		}); errorCode(err) != CodeInvalidRequest {
 			t.Fatalf("CreateProduct(params=%v) error = %v, want invalid_request", params, err)
 		}
@@ -691,7 +708,7 @@ func TestProductParamsAndMultiInstanceTelemetry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ModelDetail error = %v", err)
 	}
-	if detail.ID != "screen-01" || detail.ActionCard == nil || len(detail.ProductParams) != 2 {
+	if detail.ID != "card-01" || len(detail.ProductParams) != 3 {
 		t.Fatalf("ModelDetail = %+v", detail)
 	}
 	for _, mod := range detail.Modules {
@@ -745,7 +762,7 @@ func TestProductParamsAndMultiInstanceTelemetry(t *testing.T) {
 	}); errorCode(err) != CodeUnknownTelemetry {
 		t.Fatalf("ReportTelemetry after shrink error = %v, want unknown_telemetry", err)
 	}
-	bad := map[string]any{"outputCount": json.Number("9")}
+	bad := map[string]any{"outputCount": json.Number("17")}
 	if _, err := svc.UpdateProduct(ctx, product.ID, UpdateProductInput{Params: &bad}); errorCode(err) != CodeInvalidRequest {
 		t.Fatalf("UpdateProduct(bad params) error = %v, want invalid_request", err)
 	}

@@ -195,12 +195,29 @@ func (r *Registry) ModelSummaries() []ModelSummary {
 
 // LookupTelemetry 在模型下按 模块实例 + 标识符 找遥测定义；PRODUCT_COUNT 实例按产品参数校验。
 func (r *Registry) LookupTelemetry(modelID, moduleInstance, identifier string, params map[string]any) (*Function, bool) {
+	return r.lookupFunction(modelID, "telemetry", moduleInstance, identifier, params)
+}
+
+// LookupProperty / LookupService / LookupEvent 按模型、类别、模块实例与标识符查询功能定义。
+func (r *Registry) LookupProperty(modelID, moduleInstance, identifier string, params map[string]any) (*Function, bool) {
+	return r.lookupFunction(modelID, "properties", moduleInstance, identifier, params)
+}
+
+func (r *Registry) LookupService(modelID, moduleInstance, identifier string, params map[string]any) (*Function, bool) {
+	return r.lookupFunction(modelID, "services", moduleInstance, identifier, params)
+}
+
+func (r *Registry) LookupEvent(modelID, moduleInstance, identifier string, params map[string]any) (*Function, bool) {
+	return r.lookupFunction(modelID, "events", moduleInstance, identifier, params)
+}
+
+func (r *Registry) lookupFunction(modelID, category, moduleInstance, identifier string, params map[string]any) (*Function, bool) {
 	if _, ok := r.models[modelID]; !ok {
 		return nil, false
 	}
 	for _, fullName := range r.functionsByModel[modelID] {
 		entry := r.functions[fullName]
-		if entry.category != "telemetry" || entry.def.Identifier != identifier {
+		if entry.category != category || entry.def.Identifier != identifier {
 			continue
 		}
 		module, ok := r.modules[entry.def.ModuleID()]

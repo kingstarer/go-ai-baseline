@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "screen_panel",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "屏体", "en": "Screen panel", "th": "แผงหน้าจอ" },
+  "description": "屏体特有项：输入信号状态、箱体/整屏温度；显示输出能力复用 output 模块",
+  "telemetry": [
+    { "sourceMode": "device_only", "identifier": "input_signal_state", "name": { "zh-CN": "输入信号状态", "en": "Input signal state", "th": "สถานะสัญญาณอินพุต" }, "dataType": "enum", "specs": { "ref": "screen_input_signal_state" }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "box_temperature", "name": { "zh-CN": "箱体温度", "en": "Box temperature", "th": "อุณหภูมิกล่อง" }, "dataType": "double", "unit": "°C", "specs": { "min": -40, "max": 150 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "screen_temperature", "name": { "zh-CN": "整屏温度", "en": "Screen temperature", "th": "อุณหภูมิหน้าจอ" }, "dataType": "double", "unit": "°C", "specs": { "min": -40, "max": 150 }, "history": { "mode": 1 } }
+  ],
+  "services": [
+    { "identifier": "query_status", "name": { "zh-CN": "查询状态", "en": "Query status", "th": "สอบถามสถานะ" }, "callType": "async", "input": [{ "ref": "query_fields", "required": true }], "output": [] }
+  ],
+  "events": [],
+  "enums": {
+    "screen_input_signal_state": [
+      { "value": 1, "code": "no_signal", "name": { "zh-CN": "无信号", "en": "No signal", "th": "ไม่มีสัญญาณ" } },
+      { "value": 2, "code": "normal", "name": { "zh-CN": "正常", "en": "Normal", "th": "ปกติ" } },
+      { "value": 3, "code": "abnormal", "name": { "zh-CN": "异常", "en": "Abnormal", "th": "ผิดปกติ" } }
+    ]
+  }
+}

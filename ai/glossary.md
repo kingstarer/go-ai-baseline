@@ -4,7 +4,7 @@
 
 ## 一、协作与工程
 
-**AI 原生工程基线**：本仓库的定位，英文 AI-Native Project Baseline——AI 协作规范（`AGENTS.md`、`SOUL.md`、`ai/`）+ 骨架示例（`backend/`、`frontend/`，小型 IoT，只作示例）+ 工程配套（迁移取号登记、容器部署、CI、`docs/adr/`）。不是脚手架（不生成项目）、不是框架（不提供库）、不是模板（有可运行代码与自检）。
+**AI 原生工程基线**：本仓库的定位，英文 AI-Native Project Baseline——AI 协作规范（`AGENTS.md`、`SOUL.md`、`ai/`）+ 骨架示例（`backend/`、`frontend/`，以小型 IoT 示范物模型）+ 工程配套（本地缺陷工具、迁移取号登记、容器部署、CI、`docs/adr/`）。
 
 **过度设防**：为缺少依据的风险增加防线，即使风险真实存在，若防线的故障与维护成本超过它能避免的损失，也算过度设防。几道校验单看都有道理，叠加后可能互相冲突，让正常流程走不通，或让异常只能靠手工改库修。
 - 先核对依据：这个问题真实发生过吗？有契约、数据、需求依据吗？有验收、运维、安全或合规要求吗？权限、数据完整性、金额等防线可由风险和契约直接成立。
@@ -30,7 +30,9 @@
 
 **任务台账 / 任务书**：大改或多步骤任务的施工文档。`docs/tasks/<任务>/plan.md` 方案 → `task-brief.md` 任务书（自包含：`R#` 需求、`V#` 验收、影响面、边界授权）→ `task-ledger.md` 任务台账（施工期唯一进度事实来源，`T#` 对应 `R#`、原地改状态、固定含端到端自测行与收尾闸门行）→ `REPORT.md` 交付报告。
 
-**独立评审**。由用户指定或委托负责人安排的独立评审方审查方案，给出结论和本轮必改清单。作者负责修订，用户确认后开工。见[工作流程第 3 节](workflow.md#3-独立评审大改开工前)。
+**独立评审**。用户指定或委托主线安排的评审方独立检查方案，提出结论与必改建议。主线负责取舍、定稿和验收，实施取决于用户授权。见[工作流程第 3 节](workflow.md#3-独立评审大改开工前)。
+
+**缺陷记录**。同一问题从发现、修复到复验共用的编号、状态和证据。项目可采用随仓库提供的 [bugctl](skills/bugctl/SKILL.md) 或既有跟踪系统。工作日志和任务台账只引用缺陷记录。
 
 **交接**：活未完成交给人或下一个 AI 时单独写的 `handover.md`：完成度、仓库/分支与未提交改动、验收记录与复核命令、待办（与台账同源）、上游文档欠账、踩过的坑、红线、关键文件速查、环境信息、给接手 AI 的三句话。
 
@@ -75,22 +77,25 @@
 | 模块实例（`moduleInstance`） | 遥测寻址的模块段（`moduleInstance + identifier`）：`SINGLE` 为 `moduleId`；`PRODUCT_COUNT` 为 `moduleId:N`（规范十进制、从 1 开始、不超过 `N`，拒绝 `01`、`0`、超界） |
 | 实例展开 / 寻址 | `Expand` 按实例规则与产品参数列出实例名（产品参数缺省按 `min`，非整数或越界按 0 不展开）；`Contains` 判定收到的 `moduleInstance` 是否合法；上报与历史过滤都走 `LookupTelemetry` |
 | 产品参数（`productParams` / `iot_product.params`） | 模型级参数定义（如 `outputCount`、`mediaFormats`）与产品上的取值（JSONB，默认 `{}`）；创建/更新产品时按 `productParams` 校验（未知键拒绝、必填缺省取 `default`、类型/范围/枚举/数组校验），可用于 `PRODUCT_COUNT` 计数或属性取值来源 `product_params` |
-| 动作卡片（`actionCard`） | 模型级动作列表：每项引用模型已装配的服务，`key` 唯一、`priority` 正整数且唯一（输出按升序）、`waitForSuccess` 必填、`editor` 仅 `programPicker`、`exclusiveGroup` 可选、`preset` 键须属于该服务 `input` |
+| 动作卡片（`actionCard`） | 模型级动作列表：每项引用模型已装配的服务，`key` 唯一、`priority` 正整数且唯一（输出按升序）、`waitForSuccess` 必填、`exclusiveGroup` 可选、`preset` 键须属于该服务 `input` |
 | 功能引用（`functionRefs`） | 模型按全名（`模块.标识符`）只引用单个功能，不必带入整个模块；`moduleRefs` 则带入模块全部功能；两者不得重复引用同一功能，模型至少声明其一 |
 | 字段 / 枚举（`fields` / `enums`） | 服务入参/出参、事件参数复用的字典，名跨文件唯一；枚举项 `value` / `code` 在枚举内唯一；引用 `ref` 先查本文件再查全局合并字段，`specs.ref` 指向本文件枚举 |
 | 取值来源（`valueSource`）/ 参数键（`paramKey`） | 属性必填的取值来源：`device_registry`、`device_report`、`product_params`；取 `product_params` 时必须带 `paramKey`，且该键须在模型 `productParams` 中声明 |
 | 来源模式（`sourceMode`） | 属性/遥测必填：`device_only`（设备直报）或 `derivable`（可推导）；目前只做声明校验并透传 |
 | 功能类别隔离 | 四类功能（properties / telemetry / services / events）只允许各自字段，串用即加载失败（如属性带 `history`、遥测带 `valueSource`、服务带 `dataType`、事件带 `callType`）；同模块四类 `identifier` 合并唯一 |
 | 遥测（telemetry） | 设备上报的测量值/状态（如温度、在线状态），寻址键 `moduleInstance + identifier` |
-| 属性（properties） | 物模型中声明的配置/状态项（当前基线只定义结构与取值来源声明，未提供独立读写接口） |
+| 属性（properties） | 物模型中声明的配置/状态项，按档案、产品参数或设备报告取值，可写配置支持保存目标和同步 |
 | 来源（`origin`） | 产品物模型节点来源：`standard` 来自内置标准模板/模块，`custom` 为产品新增；改名保留原来源，新增为 `custom`，恢复标准模板全部回到 `standard` |
-| 服务（services）/ 事件（events） | 可调用的设备能力与设备通知（当前基线只定义结构，未提供调用/订阅接口） |
-| 最新值（latest） | `iot_telemetry_latest`，每设备每个遥测键一行，后报覆盖前报 |
+| 服务（services）/ 事件（events） | 服务按请求号记录受理、执行及回执。事件记录特定时刻发生的事实，按来源键去重 |
+| 适配器（`adapterCode`） | 把标准请求、厂家协议、原始回执与设备观测互转。参考[设备接入](knowledge/device-access.md) |
+| 读写与同步（`accessMode`、`writeMode`） | 属性缺省只读。读写属性使用 `desired` 记录期望值和版本，实际值来自设备观测 |
+| 当前能力与操作权限 | `supported` 按模型与实现判断，`allowed` 同时考虑操作者与设备状态，`reason` 说明原因 |
+| 最新值（latest） | `iot_telemetry_latest`，按租户、设备、类别、实例和功能寻址，先比较观测时间，再比较首次接收时间 |
 | 历史（history） | 时序库 TimescaleDB 超表 `iot_telemetry_history`，按 `history.mode` 在业务事务提交后异步追加；`GET /api/v1/devices/{id}/telemetry/history` 必填时间范围并按 `raw/5m/1h/1d` 粒度查询 |
-| 历史策略（`history.mode`） | `0` 不存历史；`1` 值变化才追加；`2` 距上次历史达到 `intervalSeconds`（60–86400）才追加；最新值始终覆盖；`mode` 必须显式，`mode=2` 才可带 `intervalSeconds` |
-| 产品（product） | 一类设备，`code` 唯一，创建时从模板复制一份自有物模型（与物模型一对一）并校验 `params` |
-| 设备（device） | 产品下的实例，`sn` 唯一，归属一棵设备树 |
+| 历史策略（`history.mode`） | `0` 不存历史；`1` 值变化才追加；`2` 距上次历史达到 `intervalSeconds`（60–86400）才追加；更新最新值时比较观测和首次接收时间；`mode` 必须显式，`mode=2` 才可带 `intervalSeconds` |
+| 产品（product） | 一类设备，`code` 在租户内唯一，创建时从模板复制一份自有物模型（与物模型一对一）并校验 `params` |
+| 设备（device） | 产品下的实例，`sn` 在租户内唯一，归属一棵设备树 |
 | 设备树 / 父设备（`parent_did`） | 单父树结构，子设备记录父设备 ID |
 | 通讯根（`root_did`） | 设备所在树的顶层通讯根设备 ID，根设备指向自己，子设备继承父设备的 `root_did` |
-| 生命周期状态（`lifecycle_state`） | 设备状态字段：`1` 启用（默认）、`2` 停用；仅作状态标记，不拦截上报，通过 `PATCH /api/v1/devices/{id}` 修改 |
-| 上报 / 模拟上报 | `POST /api/v1/devices/{id}/telemetry` 写入遥测；前端设备详情页按模型与 `expandedInstances` 生成的表单用于模拟设备上报，多实例项标注 `名称（output:1）` |
+| 生命周期状态（`lifecycle_state`） | 设备状态字段：`1` 启用（默认）、`2` 停用；目标或通讯根停用时限制操作，通过 `PATCH /api/v1/devices/{id}` 修改 |
+| 上报 / 模拟上报 | `POST /api/v1/devices/{id}/telemetry` 仅手工型可写入遥测；模拟设备通过 `POST /api/v1/devices/{id}/simulate` 触发情景，经适配器转换为设备观测 |

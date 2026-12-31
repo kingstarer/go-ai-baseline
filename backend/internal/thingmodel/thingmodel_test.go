@@ -22,32 +22,38 @@ func mustLoadEmbedded(t *testing.T) *Registry {
 func TestLoadEmbedded(t *testing.T) {
 	reg := mustLoadEmbedded(t)
 	ids := reg.ModelIDs()
-	if !slices.Equal(ids, []string{"env_sensor", "screen"}) {
-		t.Fatalf("ModelIDs() = %v, want [env_sensor screen]", ids)
+	if len(reg.modules) != 8 {
+		t.Fatalf("modules = %v, want 8", sortedStringKeys(reg.modules))
+	}
+	wantIDs := []string{"env_sensor", "power_meter", "power_supply", "receiver_card", "screen", "sending_card"}
+	if !slices.Equal(ids, wantIDs) {
+		t.Fatalf("ModelIDs() = %v, want %v", ids, wantIDs)
 	}
 
 	summaries := reg.ModelSummaries()
-	if len(summaries) != 2 {
-		t.Fatalf("len(ModelSummaries()) = %d, want 2", len(summaries))
+	if len(summaries) != 6 {
+		t.Fatalf("len(ModelSummaries()) = %d, want 6", len(summaries))
 	}
 	envSummary := summaries[0]
-	if envSummary.ID != "env_sensor" || len(envSummary.Telemetry) != 4 {
-		t.Fatalf("env_sensor summary = %+v, want 4 telemetry specs", envSummary)
+	if envSummary.ID != "env_sensor" || len(envSummary.Telemetry) != 11 {
+		t.Fatalf("env_sensor summary = %+v, want 11 telemetry specs", envSummary)
 	}
 	wantTelemetry := [][2]string{
 		{"device", "online"}, {"device", "firmware_version"},
-		{"env_sensor", "temperature"}, {"env_sensor", "humidity"},
+		{"env_sensor", "temperature"}, {"env_sensor", "humidity"}, {"env_sensor", "illuminance"},
 	}
-	got := make([][2]string, 0, len(envSummary.Telemetry))
+	got := make([]string, 0, len(envSummary.Telemetry))
 	for _, spec := range envSummary.Telemetry {
-		got = append(got, [2]string{spec.ModuleInstance, spec.Identifier})
+		got = append(got, spec.ModuleInstance+"."+spec.Identifier)
 	}
-	if !slices.Equal(got, wantTelemetry) {
-		t.Fatalf("env_sensor telemetry = %v, want %v", got, wantTelemetry)
+	for _, want := range wantTelemetry {
+		if !slices.Contains(got, want[0]+"."+want[1]) {
+			t.Fatalf("env_sensor telemetry missing %v in %v", want, got)
+		}
 	}
 
-	screenSummary := summaries[1]
-	if screenSummary.ID != "screen" || len(screenSummary.ProductParams) != 2 || len(screenSummary.Modules) != 2 {
+	screenSummary := summaries[4]
+	if screenSummary.ID != "screen" || len(screenSummary.ProductParams) != 3 || len(screenSummary.Modules) != 3 {
 		t.Fatalf("screen summary = %+v", screenSummary)
 	}
 	// 模板摘要按 default（outputCount=1）展开 PRODUCT_COUNT 模块。
@@ -130,38 +136,48 @@ func TestModelDetailAndInstances(t *testing.T) {
 		modules[mod.ModuleID] = mod
 	}
 	devMod, ok := modules["device"]
-	if !ok || len(devMod.Properties) != 1 || devMod.Properties[0].Identifier != "serial_number" {
-		t.Fatalf("device module = %+v, want serial_number property", devMod)
+	if !ok || len(devMod.Properties) != 5 || devMod.Properties[0].Identifier != "serial_number" {
+		t.Fatalf("device module = %+v, want serial_number property first", devMod)
 	}
-	if len(devMod.Services) != 1 || devMod.Services[0].Identifier != "reboot" {
-		t.Fatalf("device services = %+v, want reboot", devMod.Services)
+	if len(devMod.Services) != 4 || devMod.Services[0].Identifier != "reboot" {
+		t.Fatalf("device services = %+v, want reboot first", devMod.Services)
 	}
-	if len(devMod.Events) != 1 || devMod.Events[0].Identifier != "online_changed" {
-		t.Fatalf("device events = %+v, want online_changed", devMod.Events)
+	if len(devMod.Events) != 3 || devMod.Events[0].Identifier != "online_changed" {
+		t.Fatalf("device events = %+v, want online_changed first", devMod.Events)
 	}
 	if !slices.Equal(devMod.ExpandedInstances, []string{"device"}) {
 		t.Fatalf("device expanded = %v", devMod.ExpandedInstances)
 	}
 	sensorMod := modules["env_sensor"]
-	if len(sensorMod.Telemetry) != 2 || sensorMod.Telemetry[0].History == nil ||
-		sensorMod.Telemetry[0].History.EffectiveMode() != HistoryModeInterval ||
-		*sensorMod.Telemetry[0].History.IntervalSeconds != 300 {
-		t.Fatalf("env_sensor module = %+v, want temperature history mode 2/300s", sensorMod)
+	if len(sensorMod.Telemetry) != 3 || sensorMod.Telemetry[0].History == nil ||
+		sensorMod.Telemetry[0].History.EffectiveMode() != HistoryModeOnChange {
+		t.Fatalf("env_sensor module = %+v, want temperature history mode 1", sensorMod)
 	}
 
-	// screen 用产品参数 outputCount=2 展开为 output:1、output:2。
-	detail, ok = reg.ModelDetail("screen", map[string]any{"outputCount": 2})
+	interval, ok := reg.LookupProperty("env_sensor", "env_sensor", "sample_interval", nil)
+	if !ok || interval.AccessMode != AccessModeReadWrite || interval.WriteMode != WriteModeDesired || interval.Unit != "s" {
+		t.Fatalf("sampling interval = %+v", interval)
+	}
+	for _, value := range []any{json.Number("4"), json.Number("301"), json.Number("30.5")} {
+		if err := reg.ValidateTelemetryValue(interval, value); err == nil {
+			t.Fatalf("accepted invalid sampling interval %v", value)
+		}
+	}
+	if err := reg.ValidateTelemetryValue(interval, json.Number("30")); err != nil {
+		t.Fatal(err)
+	}
+	hardware, ok := reg.LookupProperty("env_sensor", "device", "hardware_version", nil)
+	if !ok || hardware.AccessMode != AccessModeReadOnly || hardware.WriteMode != "" || devMod.Properties[3].AccessMode != AccessModeReadOnly {
+		t.Fatalf("hardware_version = %+v", hardware)
+	}
+
+	// sending_card 用产品参数 outputCount=2 展开为 output:1、output:2。
+	detail, ok = reg.ModelDetail("sending_card", map[string]any{"outputCount": 2})
 	if !ok {
-		t.Fatal("ModelDetail(screen) ok = false")
+		t.Fatal("ModelDetail(sending_card) ok = false")
 	}
-	if len(detail.ProductParams) != 2 || detail.ActionCard == nil || len(detail.ActionCard.Actions) != 2 {
-		t.Fatalf("screen detail productParams/actionCard = %+v / %+v", detail.ProductParams, detail.ActionCard)
-	}
-	if detail.ActionCard.Actions[0].Key != "screenOn" || detail.ActionCard.Actions[1].Key != "screenOff" {
-		t.Fatalf("action order = %+v, want priority ascending screenOn/screenOff", detail.ActionCard.Actions)
-	}
-	if detail.ActionCard.Actions[0].Preset["screen_state"] == nil {
-		t.Fatalf("screenOn preset = %+v, want screen_state", detail.ActionCard.Actions[0].Preset)
+	if len(detail.ProductParams) != 3 || detail.ActionCard != nil {
+		t.Fatalf("sending_card detail productParams/actionCard = %+v / %+v", detail.ProductParams, detail.ActionCard)
 	}
 	var outputMod ModuleDetail
 	for _, mod := range detail.Modules {
@@ -175,7 +191,7 @@ func TestModelDetailAndInstances(t *testing.T) {
 	if !slices.Equal(outputMod.ExpandedInstances, []string{"output:1", "output:2"}) {
 		t.Fatalf("output expanded = %v, want output:1 output:2", outputMod.ExpandedInstances)
 	}
-	if len(outputMod.Properties) != 1 || outputMod.Properties[0].ValueSource != ValueSourceProductParams || outputMod.Properties[0].ParamKey != "mediaFormats" {
+	if len(outputMod.Properties) != 2 || outputMod.Properties[0].ValueSource != ValueSourceProductParams || outputMod.Properties[0].ParamKey != "maxResolutionWidth" {
 		t.Fatalf("output property = %+v", outputMod.Properties)
 	}
 
@@ -186,7 +202,7 @@ func TestModelDetailAndInstances(t *testing.T) {
 			t.Fatalf("default expanded = %v, want [output:1]", mod.ExpandedInstances)
 		}
 	}
-	detail, _ = reg.ModelDetail("screen", map[string]any{"outputCount": 5})
+	detail, _ = reg.ModelDetail("screen", map[string]any{"outputCount": 0})
 	for _, mod := range detail.Modules {
 		if mod.ModuleID == "output" && len(mod.ExpandedInstances) != 0 {
 			t.Fatalf("out-of-range expanded = %v, want empty", mod.ExpandedInstances)
@@ -201,21 +217,21 @@ func TestLookupTelemetryInstances(t *testing.T) {
 	reg := mustLoadEmbedded(t)
 	params := map[string]any{"outputCount": 2}
 
-	if fn, ok := reg.LookupTelemetry("screen", "output:2", "brightness", params); !ok || fn.DataType != "int32" {
+	if fn, ok := reg.LookupTelemetry("sending_card", "output:2", "brightness", params); !ok || fn.DataType != "float" {
 		t.Fatalf("LookupTelemetry(output:2.brightness) = %+v, %v", fn, ok)
 	}
-	if _, ok := reg.LookupTelemetry("screen", "output:1", "screen_state", params); !ok {
+	if _, ok := reg.LookupTelemetry("sending_card", "output:1", "screen_state", params); !ok {
 		t.Fatal("LookupTelemetry(output:1.screen_state) = false, want true")
 	}
 	for _, instance := range []string{"output", "output:3", "output:0", "output:01", "output:x", "device:1"} {
-		if _, ok := reg.LookupTelemetry("screen", instance, "screen_state", params); ok {
+		if _, ok := reg.LookupTelemetry("sending_card", instance, "screen_state", params); ok {
 			t.Fatalf("LookupTelemetry(%s.screen_state) = true, want false", instance)
 		}
 	}
-	if _, ok := reg.LookupTelemetry("screen", "device", "online", params); !ok {
+	if _, ok := reg.LookupTelemetry("sending_card", "device", "online", params); !ok {
 		t.Fatal("LookupTelemetry(device.online) = false, want true")
 	}
-	if _, ok := reg.LookupTelemetry("screen", "output:1", "unknown", params); ok {
+	if _, ok := reg.LookupTelemetry("sending_card", "output:1", "unknown", params); ok {
 		t.Fatal("LookupTelemetry(unknown identifier) = true")
 	}
 	if _, ok := reg.LookupTelemetry("env_sensor", "env_sensor", "temperature", nil); !ok {
@@ -224,10 +240,10 @@ func TestLookupTelemetryInstances(t *testing.T) {
 	if _, ok := reg.LookupTelemetry("nope", "device", "online", nil); ok {
 		t.Fatal("LookupTelemetry(unknown model) = true")
 	}
-	if _, ok := reg.LookupTelemetry("screen", "output:1", "brightness", map[string]any{"outputCount": 0}); ok {
+	if _, ok := reg.LookupTelemetry("sending_card", "output:1", "brightness", map[string]any{"outputCount": 0}); ok {
 		t.Fatal("LookupTelemetry with count 0 should be false")
 	}
-	if _, ok := reg.LookupTelemetry("screen", "output:1", "brightness", map[string]any{"outputCount": "abc"}); ok {
+	if _, ok := reg.LookupTelemetry("sending_card", "output:1", "brightness", map[string]any{"outputCount": "abc"}); ok {
 		t.Fatal("LookupTelemetry with non-numeric count should be false")
 	}
 }
@@ -235,7 +251,7 @@ func TestLookupTelemetryInstances(t *testing.T) {
 func TestExportAndLoadSnapshot(t *testing.T) {
 	reg := mustLoadEmbedded(t)
 	params := map[string]any{"outputCount": 2}
-	data, err := reg.ExportModel("screen", "my-product")
+	data, err := reg.ExportModel("sending_card", "my-product")
 	if err != nil {
 		t.Fatalf("ExportModel() error = %v", err)
 	}
@@ -243,15 +259,15 @@ func TestExportAndLoadSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSnapshot() error = %v", err)
 	}
-	if !own.HasModel("my-product") || own.HasModel("screen") {
+	if !own.HasModel("my-product") || own.HasModel("sending_card") {
 		t.Fatalf("snapshot models = %v, want only my-product", own.ModelIDs())
 	}
 	fn, ok := own.LookupTelemetry("my-product", "output:2", "brightness", params)
-	if !ok || fn.DataType != "int32" {
+	if !ok || fn.DataType != "float" {
 		t.Fatalf("snapshot LookupTelemetry = %+v, %v", fn, ok)
 	}
 	detail, ok := own.ModelDetail("my-product", params)
-	if !ok || detail.ID != "my-product" || len(detail.Modules) != 2 || detail.ActionCard == nil {
+	if !ok || detail.ID != "my-product" || len(detail.Modules) != 3 {
 		t.Fatalf("snapshot ModelDetail = %+v, %v", detail, ok)
 	}
 	for _, mod := range detail.Modules {
@@ -289,15 +305,20 @@ func TestValidateProductParams(t *testing.T) {
 		t.Fatalf("outputCount default = %v, want 1", validated["outputCount"])
 	}
 
+	validated, err = reg.ValidateProductParams("screen", map[string]any{"outputCount": nil, "maxResolutionWidth": nil})
+	if count, ok := toInt(validated["outputCount"]); err != nil || !ok || count != 1 || len(validated) != 1 {
+		t.Fatalf("null params should use missing-value rules, result = %v, %v", validated, err)
+	}
+
 	validated, err = reg.ValidateProductParams("screen", map[string]any{
-		"outputCount":  json.Number("2"),
-		"mediaFormats": []any{"mp4", "jpg"},
+		"outputCount":        json.Number("1"),
+		"maxResolutionWidth": json.Number("1920"),
 	})
 	if err != nil {
 		t.Fatalf("ValidateProductParams(valid) error = %v", err)
 	}
-	if count, ok := toInt(validated["outputCount"]); !ok || count != 2 {
-		t.Fatalf("outputCount = %v, want 2", validated["outputCount"])
+	if count, ok := toInt(validated["outputCount"]); !ok || count != 1 {
+		t.Fatalf("outputCount = %v, want 1", validated["outputCount"])
 	}
 
 	cases := []struct {
@@ -310,9 +331,8 @@ func TestValidateProductParams(t *testing.T) {
 		{"count above max", map[string]any{"outputCount": json.Number("5")}, "invalid product param outputCount"},
 		{"count float", map[string]any{"outputCount": json.Number("1.5")}, "invalid product param outputCount"},
 		{"count string", map[string]any{"outputCount": "2"}, "invalid product param outputCount"},
-		{"media not array", map[string]any{"mediaFormats": "mp4"}, "invalid product param mediaFormats"},
-		{"media item not text", map[string]any{"mediaFormats": []any{json.Number("1")}}, "invalid product param mediaFormats"},
-		{"media empty", map[string]any{"mediaFormats": []any{}}, "invalid product param mediaFormats"},
+		{"width not int", map[string]any{"maxResolutionWidth": "1920"}, "invalid product param maxResolutionWidth"},
+		{"width below min", map[string]any{"maxResolutionWidth": json.Number("0")}, "invalid product param maxResolutionWidth"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -347,8 +367,10 @@ func TestValidateProductParams(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFS(small) error = %v", err)
 	}
-	if _, err := small.ValidateProductParams("mm", map[string]any{}); err == nil || !strings.Contains(err.Error(), "missing required product param: c") {
-		t.Fatalf("missing required error = %v", err)
+	for _, input := range []map[string]any{{}, {"c": nil}} {
+		if _, err := small.ValidateProductParams("mm", input); err == nil || !strings.Contains(err.Error(), "missing required product param: c") {
+			t.Fatalf("missing required input %v, error = %v", input, err)
+		}
 	}
 	if _, err := small.ValidateProductParams("mm", map[string]any{"c": json.Number("1"), "mode": json.Number("2")}); err == nil ||
 		!strings.Contains(err.Error(), "invalid product param mode") {
@@ -410,132 +432,151 @@ func TestLoadRejectsBadDefinitions(t *testing.T) {
 			f["model-env_sensor.json"]["instances"] = map[string]any{"kind": "SINGLE"}
 		}},
 		{"module declares actionCard", "actionCard", func(f map[string]map[string]any) {
-			f["module-device.json"]["actionCard"] = map[string]any{"actions": []any{}}
+			f["device.json"]["actionCard"] = map[string]any{"actions": []any{}}
 		}},
 		{"module declares productParams", "productParams", func(f map[string]map[string]any) {
-			f["module-device.json"]["productParams"] = []any{}
+			f["device.json"]["productParams"] = []any{}
 		}},
 		{"module declares moduleRefs", "standard module cannot", func(f map[string]map[string]any) {
-			f["module-device.json"]["moduleRefs"] = []any{}
+			f["device.json"]["moduleRefs"] = []any{}
 		}},
 		{"action unknown service", "action references service not in model", func(f map[string]map[string]any) {
-			f["model-screen.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["service"] = "output.nope"
+			f["model-sending_card.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["service"] = "output.nope"
 		}},
 		{"action service not service category", "can only reference services", func(f map[string]map[string]any) {
-			f["model-screen.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["service"] = "output.brightness"
+			f["model-sending_card.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["service"] = "output.brightness"
 		}},
 		{"actionCard empty", "at least one action", func(f map[string]map[string]any) {
-			f["model-screen.json"]["actionCard"] = map[string]any{"actions": []any{}}
+			f["model-sending_card.json"]["actionCard"] = map[string]any{"actions": []any{}}
 		}},
 		{"action missing waitForSuccess", "waitForSuccess", func(f map[string]map[string]any) {
-			delete(f["model-screen.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any), "waitForSuccess")
+			delete(f["model-sending_card.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any), "waitForSuccess")
 		}},
 		{"action duplicate priority", "duplicate action priority", func(f map[string]map[string]any) {
-			actions := f["model-screen.json"]["actionCard"].(map[string]any)["actions"].([]any)
+			actions := f["model-sending_card.json"]["actionCard"].(map[string]any)["actions"].([]any)
 			actions[1].(map[string]any)["priority"] = actions[0].(map[string]any)["priority"]
 		}},
-		{"action unknown editor", "unknown action editor", func(f map[string]map[string]any) {
-			f["model-screen.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["editor"] = "datePicker"
+		{"action unknown editor", "unknown field", func(f map[string]map[string]any) {
+			f["model-sending_card.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["editor"] = "datePicker"
 		}},
 		{"action preset not in input", "preset parameter", func(f map[string]map[string]any) {
-			f["model-screen.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["preset"] = map[string]any{"nope": 1}
+			f["model-sending_card.json"]["actionCard"].(map[string]any)["actions"].([]any)[0].(map[string]any)["preset"] = map[string]any{"nope": 1}
 		}},
 		{"missing dataType", "dataType", func(f map[string]map[string]any) {
-			delete(f["module-device.json"]["telemetry"].([]any)[1].(map[string]any), "dataType")
+			delete(f["device.json"]["telemetry"].([]any)[0].(map[string]any), "dataType")
 		}},
 		{"duplicate identifier across categories", "duplicate function full name", func(f map[string]map[string]any) {
-			f["module-device.json"]["services"].([]any)[0].(map[string]any)["identifier"] = "online"
+			f["device.json"]["services"].([]any)[0].(map[string]any)["identifier"] = "online"
 		}},
 		{"invalid unit", "invalid unit", func(f map[string]map[string]any) {
 			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["unit"] = "KB"
 		}},
 		{"missing thai", "missing th", func(f map[string]map[string]any) {
-			delete(f["module-device.json"]["properties"].([]any)[0].(map[string]any)["name"].(map[string]any), "th")
+			delete(f["device.json"]["properties"].([]any)[0].(map[string]any)["name"].(map[string]any), "th")
 		}},
 		{"description missing language", "description", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["description"] = map[string]any{"zh-CN": "说明", "en": "desc"}
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["description"] = map[string]any{"zh-CN": "说明", "en": "desc"}
 		}},
 		{"event param ref not found", "ref", func(f map[string]map[string]any) {
-			f["module-device.json"]["events"].([]any)[0].(map[string]any)["params"].([]any)[1].(map[string]any)["ref"] = "nonexistent"
+			f["device.json"]["events"].([]any)[0].(map[string]any)["params"].([]any)[1].(map[string]any)["ref"] = "nonexistent"
 		}},
 		{"service input ref not found", "ref", func(f map[string]map[string]any) {
-			f["module-device.json"]["services"].([]any)[0].(map[string]any)["input"].([]any)[0].(map[string]any)["ref"] = "nonexistent"
+			f["device.json"]["services"].([]any)[0].(map[string]any)["input"].([]any)[0].(map[string]any)["ref"] = "nonexistent"
 		}},
 		{"history mode2 interval too small", "intervalSeconds", func(f map[string]map[string]any) {
-			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["history"].(map[string]any)["intervalSeconds"] = 30
+			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 2, "intervalSeconds": 30}
 		}},
 		{"history mode2 interval too large", "intervalSeconds", func(f map[string]map[string]any) {
-			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["history"].(map[string]any)["intervalSeconds"] = 90000
+			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 2, "intervalSeconds": 90000}
 		}},
 		{"history mode1 with interval", "cannot carry intervalSeconds", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 1, "intervalSeconds": 60}
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 1, "intervalSeconds": 60}
 		}},
 		{"history invalid mode", "history.mode", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 3}
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 3}
 		}},
 		{"history missing mode", "history.mode", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{}
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["history"] = map[string]any{}
 		}},
 		{"property missing valueSource", "valueSource", func(f map[string]map[string]any) {
-			delete(f["module-device.json"]["properties"].([]any)[0].(map[string]any), "valueSource")
+			delete(f["device.json"]["properties"].([]any)[0].(map[string]any), "valueSource")
 		}},
 		{"property invalid valueSource", "valueSource", func(f map[string]map[string]any) {
-			f["module-device.json"]["properties"].([]any)[0].(map[string]any)["valueSource"] = "unknown"
+			f["device.json"]["properties"].([]any)[0].(map[string]any)["valueSource"] = "unknown"
+		}},
+		{"property unknown accessMode", "invalid accessMode", func(f map[string]map[string]any) {
+			f["device.json"]["properties"].([]any)[0].(map[string]any)["accessMode"] = "writeOnly"
+		}},
+		{"readOnly property with writeMode", "cannot carry writeMode", func(f map[string]map[string]any) {
+			f["device.json"]["properties"].([]any)[0].(map[string]any)["writeMode"] = "desired"
+		}},
+		{"readWrite property with registry value", "requires device_report", func(f map[string]map[string]any) {
+			property := f["device.json"]["properties"].([]any)[0].(map[string]any)
+			property["accessMode"], property["writeMode"] = "readWrite", "desired"
+		}},
+		{"readWrite property without writeMode", "writeMode=desired", func(f map[string]map[string]any) {
+			delete(f["module-env_sensor.json"]["properties"].([]any)[0].(map[string]any), "writeMode")
+		}},
+		{"property with service input", "cannot carry service or event fields", func(f map[string]map[string]any) {
+			f["device.json"]["properties"].([]any)[0].(map[string]any)["input"] = []any{map[string]any{"ref": "brightness", "required": true}}
+		}},
+		{"telemetry with accessMode", "only properties", func(f map[string]map[string]any) {
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["accessMode"] = "readOnly"
 		}},
 		{"property with history", "property cannot carry history", func(f map[string]map[string]any) {
-			f["module-device.json"]["properties"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 1}
+			f["device.json"]["properties"].([]any)[0].(map[string]any)["history"] = map[string]any{"mode": 1}
 		}},
 		{"property product_params missing paramKey", "paramKey", func(f map[string]map[string]any) {
-			delete(f["module-output.json"]["properties"].([]any)[0].(map[string]any), "paramKey")
+			delete(f["output.json"]["properties"].([]any)[0].(map[string]any), "paramKey")
 		}},
 		{"property wrong valueSource with paramKey", "paramKey", func(f map[string]map[string]any) {
-			f["module-output.json"]["properties"].([]any)[0].(map[string]any)["valueSource"] = "device_registry"
+			f["output.json"]["properties"].([]any)[0].(map[string]any)["valueSource"] = "device_registry"
 		}},
 		{"telemetry with valueSource", "valueSource", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["valueSource"] = "device_registry"
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["valueSource"] = "device_registry"
 		}},
 		{"telemetry missing sourceMode", "sourceMode", func(f map[string]map[string]any) {
-			delete(f["module-device.json"]["telemetry"].([]any)[0].(map[string]any), "sourceMode")
+			delete(f["device.json"]["telemetry"].([]any)[0].(map[string]any), "sourceMode")
 		}},
 		{"telemetry invalid sourceMode", "sourceMode", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["sourceMode"] = "cloud"
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["sourceMode"] = "cloud"
 		}},
 		{"telemetry with callType", "cannot carry service or event fields", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["callType"] = "async"
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["callType"] = "async"
 		}},
 		{"telemetry specs ref missing enum", "specs.ref", func(f map[string]map[string]any) {
 			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["dataType"] = "enum"
 			f["module-env_sensor.json"]["telemetry"].([]any)[0].(map[string]any)["specs"] = map[string]any{"ref": "nope"}
 		}},
 		{"service mandatory", "mandatory", func(f map[string]map[string]any) {
-			f["module-device.json"]["services"].([]any)[0].(map[string]any)["mandatory"] = true
+			f["device.json"]["services"].([]any)[0].(map[string]any)["mandatory"] = true
 		}},
 		{"service with dataType", "cannot carry dataType", func(f map[string]map[string]any) {
-			f["module-device.json"]["services"].([]any)[0].(map[string]any)["dataType"] = "bool"
+			f["device.json"]["services"].([]any)[0].(map[string]any)["dataType"] = "bool"
 		}},
 		{"service with specs", "cannot carry dataType", func(f map[string]map[string]any) {
-			f["module-device.json"]["services"].([]any)[0].(map[string]any)["specs"] = map[string]any{"min": 0}
+			f["device.json"]["services"].([]any)[0].(map[string]any)["specs"] = map[string]any{"min": 0}
 		}},
 		{"service missing callType", "callType", func(f map[string]map[string]any) {
-			delete(f["module-device.json"]["services"].([]any)[0].(map[string]any), "callType")
+			delete(f["device.json"]["services"].([]any)[0].(map[string]any), "callType")
 		}},
 		{"service with type", "event fields", func(f map[string]map[string]any) {
-			f["module-device.json"]["services"].([]any)[0].(map[string]any)["type"] = "info"
+			f["device.json"]["services"].([]any)[0].(map[string]any)["type"] = "info"
 		}},
 		{"event invalid type", "event type", func(f map[string]map[string]any) {
-			f["module-device.json"]["events"].([]any)[0].(map[string]any)["type"] = "warn"
+			f["device.json"]["events"].([]any)[0].(map[string]any)["type"] = "warn"
 		}},
 		{"event with callType", "service fields", func(f map[string]map[string]any) {
-			f["module-device.json"]["events"].([]any)[0].(map[string]any)["callType"] = "async"
+			f["device.json"]["events"].([]any)[0].(map[string]any)["callType"] = "async"
 		}},
 		{"function module other module", "another module", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["module"] = "screen"
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["module"] = "screen"
 		}},
 		{"invalid identifier", "identifier", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["identifier"] = "Online"
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["identifier"] = "Online"
 		}},
 		{"unknown json field", "parse json", func(f map[string]map[string]any) {
-			f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["unknownKey"] = true
+			f["device.json"]["telemetry"].([]any)[0].(map[string]any)["unknownKey"] = true
 		}},
 		{"duplicate fields across files", "already defined", func(f map[string]map[string]any) {
 			f["module-env_sensor.json"]["fields"] = map[string]any{"online": map[string]any{
@@ -546,18 +587,18 @@ func TestLoadRejectsBadDefinitions(t *testing.T) {
 			f["module-env_sensor.json"]["enums"] = map[string]any{"online_reason": []any{}}
 		}},
 		{"enum missing th", "missing th", func(f map[string]map[string]any) {
-			delete(f["module-device.json"]["enums"].(map[string]any)["online_reason"].([]any)[0].(map[string]any)["name"].(map[string]any), "th")
+			delete(f["device.json"]["enums"].(map[string]any)["online_reason"].([]any)[0].(map[string]any)["name"].(map[string]any), "th")
 		}},
 		{"enum duplicate value", "duplicate value", func(f map[string]map[string]any) {
-			opts := f["module-device.json"]["enums"].(map[string]any)["online_reason"].([]any)
+			opts := f["device.json"]["enums"].(map[string]any)["online_reason"].([]any)
 			opts[1].(map[string]any)["value"] = opts[0].(map[string]any)["value"]
 		}},
 		{"enum duplicate code", "duplicate code", func(f map[string]map[string]any) {
-			opts := f["module-device.json"]["enums"].(map[string]any)["online_reason"].([]any)
+			opts := f["device.json"]["enums"].(map[string]any)["online_reason"].([]any)
 			opts[1].(map[string]any)["code"] = opts[0].(map[string]any)["code"]
 		}},
 		{"field enum ref missing", "specs.ref", func(f map[string]map[string]any) {
-			f["module-device.json"]["fields"].(map[string]any)["reason"].(map[string]any)["specs"] = map[string]any{"ref": "nope"}
+			f["device.json"]["fields"].(map[string]any)["reason"].(map[string]any)["specs"] = map[string]any{"ref": "nope"}
 		}},
 		{"model without refs", "moduleRefs or functionRefs", func(f map[string]map[string]any) {
 			delete(f["model-env_sensor.json"], "moduleRefs")
@@ -584,19 +625,19 @@ func TestLoadRejectsBadDefinitions(t *testing.T) {
 			f["model-screen.json"]["productParams"] = f["model-screen.json"]["productParams"].([]any)[:1]
 		}},
 		{"SINGLE with countSource", "SINGLE instance cannot configure", func(f map[string]map[string]any) {
-			f["module-device.json"]["instances"] = map[string]any{"kind": "SINGLE", "countSource": "x"}
+			f["device.json"]["instances"] = map[string]any{"kind": "SINGLE", "countSource": "x"}
 		}},
 		{"PRODUCT_COUNT missing min", "invalid PRODUCT_COUNT", func(f map[string]map[string]any) {
-			delete(f["module-output.json"]["instances"].(map[string]any), "min")
+			delete(f["output.json"]["instances"].(map[string]any), "min")
 		}},
 		{"PRODUCT_COUNT max below min", "invalid PRODUCT_COUNT", func(f map[string]map[string]any) {
-			f["module-output.json"]["instances"].(map[string]any)["max"] = 0
+			f["output.json"]["instances"].(map[string]any)["max"] = 0
 		}},
 		{"PRODUCT_COUNT invalid countSource", "invalid PRODUCT_COUNT", func(f map[string]map[string]any) {
-			f["module-output.json"]["instances"].(map[string]any)["countSource"] = "Output-Count"
+			f["output.json"]["instances"].(map[string]any)["countSource"] = "Output-Count"
 		}},
 		{"module invalid kind", "instances.kind", func(f map[string]map[string]any) {
-			f["module-output.json"]["instances"] = map[string]any{"kind": "MANY"}
+			f["output.json"]["instances"] = map[string]any{"kind": "MANY"}
 		}},
 		{"product param invalid key", "productParams", func(f map[string]map[string]any) {
 			f["model-screen.json"]["productParams"].([]any)[0].(map[string]any)["key"] = "OutputCount"
@@ -613,13 +654,13 @@ func TestLoadRejectsBadDefinitions(t *testing.T) {
 			param["specs"] = map[string]any{"ref": "nope"}
 		}},
 		{"wrong languages", "languages", func(f map[string]map[string]any) {
-			f["module-device.json"]["languages"] = []any{"zh-CN", "en"}
+			f["device.json"]["languages"] = []any{"zh-CN", "en"}
 		}},
 		{"missing revision", "revision", func(f map[string]map[string]any) {
-			delete(f["module-device.json"], "revision")
+			delete(f["device.json"], "revision")
 		}},
 		{"both moduleId and modelId", "exactly one", func(f map[string]map[string]any) {
-			f["module-device.json"]["modelId"] = "x"
+			f["device.json"]["modelId"] = "x"
 		}},
 		{"invalid modelId", "invalid modelId", func(f map[string]map[string]any) {
 			f["model-env_sensor.json"]["modelId"] = "Env-Sensor"
@@ -627,7 +668,16 @@ func TestLoadRejectsBadDefinitions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := loadWithMutation(t, tc.mutate)
+			_, err := loadWithMutation(t, func(files map[string]map[string]any) {
+				// Exercise action-card validation on a fixture while the shipped
+				// examples only declare device-level capabilities.
+				name := map[string]any{"zh-CN": "亮度", "en": "Brightness", "th": "ความสว่าง"}
+				files["model-sending_card.json"]["actionCard"] = map[string]any{"actions": []any{
+					map[string]any{"key": "setBrightness", "name": name, "service": "output.set_brightness", "priority": 10, "waitForSuccess": true},
+					map[string]any{"key": "screenOn", "name": name, "service": "output.set_screen_state", "priority": 20, "waitForSuccess": true},
+				}}
+				tc.mutate(files)
+			})
 			if err == nil {
 				t.Fatalf("LoadFS() error = nil, want error containing %q", tc.want)
 			}
@@ -641,7 +691,7 @@ func TestLoadRejectsBadDefinitions(t *testing.T) {
 func TestLoadAcceptsValidVariants(t *testing.T) {
 	reg, err := loadWithMutation(t, func(f map[string]map[string]any) {
 		// 显式 module 与缺省一致是合法的。
-		f["module-device.json"]["telemetry"].([]any)[0].(map[string]any)["module"] = "device"
+		f["device.json"]["telemetry"].([]any)[0].(map[string]any)["module"] = "device"
 	})
 	if err != nil {
 		t.Fatalf("explicit same module error = %v", err)

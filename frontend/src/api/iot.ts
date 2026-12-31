@@ -48,6 +48,8 @@ export interface FunctionSpec {
   mandatory?: boolean
   history?: { mode: number; intervalSeconds?: number }
   valueSource?: string
+  accessMode?: 'readOnly' | 'readWrite'
+  writeMode?: 'desired'
   paramKey?: string
   callType?: string
   type?: string
@@ -131,6 +133,8 @@ export interface ThingModelEditInput {
   specs?: Specs
   sourceMode?: string
   valueSource?: string
+  accessMode?: 'readOnly' | 'readWrite'
+  writeMode?: 'desired'
   paramKey?: string
   history?: { mode: number; intervalSeconds?: number }
   callType?: string
@@ -145,6 +149,7 @@ export interface ThingModelDetail {
   name: I18n
   description?: string
   revision: string
+  templateId?: string
   functionRefs?: string[]
   productParams: ProductParamDef[]
   actionCard?: { actions: ActionDef[] }
@@ -156,6 +161,7 @@ export interface Product {
   code: string
   name: string
   modelId: string
+  adapterCode: string
   description: string
   params: Record<string, unknown>
   createdAt: string
@@ -166,6 +172,8 @@ export interface Device {
   productId: number
   productName?: string
   modelId?: string
+  adapterCode: string
+  online?: boolean | null
   parentId: number | null
   rootId: number
   sn: string
@@ -180,6 +188,8 @@ export interface TelemetryValue {
   value: unknown
   observedAt: string
   receivedAt: string
+  source?: number
+  reporter?: number
 }
 
 export interface TelemetryInput {
@@ -191,6 +201,9 @@ export interface TelemetryInput {
 // 历史点：raw 只有 value，降采样带 avg/min/max；t 为毫秒时间戳。
 export interface TelemetryHistoryPoint {
   t: number
+  source?: number
+  reporter?: number
+  receivedAt?: string
   value?: unknown
   avg?: number
   min?: number
@@ -215,7 +228,125 @@ export interface TelemetryHistoryQuery {
   interval?: 'raw' | '5m' | '1h' | '1d'
 }
 
+export interface Adapter {
+  code: string
+  name: string
+  simulation?: boolean
+}
+
+export interface DeviceNode extends Device {
+  children?: DeviceNode[] | null
+}
+
+export type ModelCategory = 'properties' | 'telemetry' | 'services' | 'events'
+
+export interface Capability {
+  moduleInstance: string
+  identifier: string
+  category: ModelCategory | 'device'
+  supported: boolean
+  allowed: boolean
+  reason?: string
+}
+
+export interface AttributeValue {
+  category?: ModelCategory
+  moduleInstance: string
+  identifier: string
+  name: I18n
+  dataType: string
+  unit?: string
+  value: unknown
+  accessMode?: FunctionSpec['accessMode']
+  valueSource?: string
+  observedAt?: string
+  receivedAt?: string
+  source?: number
+  reporter?: number
+}
+
+export interface DesiredValue {
+  moduleInstance: string
+  identifier: string
+  value: unknown
+  desiredVersion: number
+  syncState: number
+  syncReason?: string
+  syncedAt?: string
+  updatedAt: string
+}
+
+export interface Diagnostic {
+  requestNo?: string
+  correlationId?: string
+  rawRequest?: Record<string, unknown>
+  rawResponse?: Record<string, unknown>
+  rawObservation?: Record<string, unknown>
+  sendCount: number
+  executionCount: number
+  configApplyCount: number
+  readbackAt?: string
+}
+
+export interface Observation {
+  outcome: string
+  updated: number
+  issues?: {
+    moduleInstance?: string
+    category?: string
+    identifier?: string
+    reasonCode: string
+  }[]
+  diagnostic?: Diagnostic
+}
+
+export interface ServiceRequest {
+  requestNo: string
+  input: Record<string, unknown>
+  timeoutMs?: number
+}
+
+export interface ServiceCall extends ServiceRequest {
+  id: number
+  moduleInstance: string
+  identifier: string
+  adapterCode: string
+  correlationId?: string
+  status: string
+  result?: Record<string, unknown>
+  diagnostic?: Diagnostic
+  errorCode?: string
+  errorMessage?: string
+  startedAt: string
+  sentAt?: string
+  finishedAt?: string
+  timedOutAt?: string
+  refreshAllowed?: boolean
+}
+
+export interface DeviceEvent {
+  id: number
+  moduleInstance: string
+  identifier: string
+  eventType: string
+  params: Record<string, unknown>
+  observedAt: string
+  receivedAt?: string
+  createTime?: string
+  source?: number
+  reporter?: number
+}
+
+function devicePath(id: number | string) {
+  return '/api/v1/devices/' + encodeURIComponent(id)
+}
+
+function pointPath(moduleInstance: string, identifier: string) {
+  return encodeURIComponent(moduleInstance) + '/' + encodeURIComponent(identifier)
+}
+
 export const iotApi = {
+  listAdapters: () => apiFetch<{ adapters: Adapter[] }>('/api/v1/adapters'),
   listThingModelTemplates: () => apiFetch<{ templates: ModelSummary[] }>('/api/v1/thing-model-templates'),
   getProductThingModel: (productId: number | string) =>
     apiFetch<{ model: ThingModelDetail }>(`/api/v1/products/${productId}/thing-model`),
@@ -234,6 +365,7 @@ export const iotApi = {
     code: string
     name: string
     templateId: string
+    adapterCode: string
     description?: string
     params?: Record<string, unknown>
   }) => apiFetch<{ product: Product }>('/api/v1/products', { method: 'POST', body: JSON.stringify(body) }),
@@ -245,20 +377,47 @@ export const iotApi = {
   deleteProduct: (id: number | string) =>
     apiFetch<void>(`/api/v1/products/${id}`, { method: 'DELETE' }),
 
-  listDevices: () => apiFetch<{ devices: Device[] }>('/api/v1/devices'),
+  getDeviceTree: () => apiFetch<{ tree: DeviceNode[] }>('/api/v1/devices/tree'),
   createDevice: (body: { productId: number; name: string; sn: string; parentId?: number | null }) =>
     apiFetch<{ device: Device }>('/api/v1/devices', { method: 'POST', body: JSON.stringify(body) }),
   getDevice: (id: number | string) =>
-    apiFetch<{ device: Device; latestTelemetry: TelemetryValue[] }>(`/api/v1/devices/${id}`),
+    apiFetch<{ device: Device; latestTelemetry: TelemetryValue[] }>(devicePath(id)),
   deleteDevice: (id: number | string) =>
-    apiFetch<void>(`/api/v1/devices/${id}`, { method: 'DELETE' }),
+    apiFetch<void>(devicePath(id), { method: 'DELETE' }),
   updateDevice: (id: number | string, body: { name?: string; lifecycleState?: number }) =>
-    apiFetch<{ device: Device }>(`/api/v1/devices/${id}`, {
+    apiFetch<{ device: Device }>(devicePath(id), {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
+  getAttributes: (id: number | string) =>
+    apiFetch<{ attributes: AttributeValue[]; capabilities: Capability[] }>(devicePath(id) + '/attributes'),
+  listDesired: (id: number | string) => apiFetch<{ desired: DesiredValue[] }>(devicePath(id) + '/desired'),
+  setDesired: (id: number | string, moduleInstance: string, identifier: string, value: unknown, expectedVersion: number) =>
+    apiFetch<{ desired: DesiredValue }>(devicePath(id) + '/properties/' + pointPath(moduleInstance, identifier), {
+      method: 'PUT',
+      body: JSON.stringify({ value, expectedVersion }),
+    }),
+  syncDesired: (id: number | string) =>
+    apiFetch<{ observation: Observation }>(devicePath(id) + '/desired/sync', { method: 'POST' }),
+  refreshDevice: (id: number | string) =>
+    apiFetch<{ observation: Observation }>(devicePath(id) + '/refresh', { method: 'POST' }),
+  simulate: (id: number | string, scenario: string) =>
+    apiFetch<{ observation: Observation }>(devicePath(id) + '/simulate', { method: 'POST', body: JSON.stringify({ scenario }) }),
+  callService: (id: number | string, moduleInstance: string, identifier: string, body: ServiceRequest) =>
+    apiFetch<{ call: ServiceCall }>(devicePath(id) + '/services/' + pointPath(moduleInstance, identifier), {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  listServiceCalls: (id: number | string) =>
+    apiFetch<{ calls: ServiceCall[] }>(devicePath(id) + '/service-calls'),
+  getServiceCall: (id: number | string, callId: number) =>
+    apiFetch<{ call: ServiceCall }>(devicePath(id) + '/service-calls/' + callId),
+  refreshServiceCall: (id: number | string, callId: number) =>
+    apiFetch<{ call: ServiceCall }>(devicePath(id) + '/service-calls/' + callId + '/refresh', { method: 'POST' }),
+  listEvents: (id: number | string, query: { from: string; to: string }) =>
+    apiFetch<{ events: DeviceEvent[] }>(devicePath(id) + '/events?' + new URLSearchParams(query)),
   reportTelemetry: (id: number | string, items: TelemetryInput[]) =>
-    apiFetch<{ stored: number }>(`/api/v1/devices/${id}/telemetry`, {
+    apiFetch<{ stored: number }>(devicePath(id) + '/telemetry', {
       method: 'POST',
       body: JSON.stringify({ items }),
     }),
@@ -271,7 +430,7 @@ export const iotApi = {
     })
     if (query.interval) params.set('interval', query.interval)
     return apiFetch<TelemetryHistoryResult>(
-      `/api/v1/devices/${id}/telemetry/history?${params.toString()}`,
+      devicePath(id) + '/telemetry/history?' + params,
     )
   },
 }

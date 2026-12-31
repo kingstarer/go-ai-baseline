@@ -3,9 +3,7 @@ package iot
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 
 	"go-ai-baseline/internal/thingmodel"
@@ -14,6 +12,8 @@ import (
 // ThingModelEditInput 是一次产品物模型编辑操作：只允许改显示名称或新增模块/功能。
 // 标识符是寻址键，不提供修改入口；新增节点由服务端标记为 custom。
 type ThingModelEditInput struct {
+	AccessMode  string                `json:"accessMode,omitempty"`
+	WriteMode   string                `json:"writeMode,omitempty"`
 	Op          string                `json:"op"`
 	Kind        string                `json:"kind"`
 	ModuleID    string                `json:"moduleId"`
@@ -37,6 +37,9 @@ type ThingModelEditInput struct {
 
 // EditThingModel 对产品自有物模型执行一次改名或新增操作，保存后刷新产品物模型缓存。
 func (s *Service) EditThingModel(ctx context.Context, productID int64, in ThingModelEditInput) (thingmodel.ModelDetail, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return thingmodel.ModelDetail{}, err
+	}
 	s.modelEditMu.Lock()
 	defer s.modelEditMu.Unlock()
 
@@ -52,14 +55,15 @@ func (s *Service) EditThingModel(ctx context.Context, productID int64, in ThingM
 	if err != nil {
 		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "invalid thing model snapshot: %v", err)
 	}
-	if snap.TemplateID == "" {
-		// 旧快照没有 templateId：能匹配内置模板时先补齐，避免编辑后无法恢复标准模板。
-		if matched, matchErr := findStandardTemplate(s.models, product.ModelID, snap); matchErr == nil {
-			snap.TemplateID = matched
-		}
-	}
+	in.Op = strings.TrimSpace(in.Op)
+	in.Kind = strings.TrimSpace(in.Kind)
+	in.ModuleID = strings.TrimSpace(in.ModuleID)
+	in.Identifier = strings.TrimSpace(in.Identifier)
 	if err := applyThingModelEdit(&snap, in); err != nil {
 		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "invalid thing model edit: %v", err)
+	}
+	if err := s.checkTelemetryReuse(ctx, product.ID, &snap, in); err != nil {
+		return thingmodel.ModelDetail{}, err
 	}
 	updated, err := json.Marshal(snap)
 	if err != nil {
@@ -69,15 +73,21 @@ func (s *Service) EditThingModel(ctx context.Context, productID int64, in ThingM
 	if err != nil {
 		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "invalid thing model edit: %v", err)
 	}
+	if _, err := reg.ValidateProductParams(product.ModelID, product.Params); err != nil {
+		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "product params: %v", err)
+	}
 	if err := s.store.UpdateProductModel(ctx, product.ID, updated); err != nil {
 		return thingmodel.ModelDetail{}, err
 	}
-	s.modelCache.Store(product.ID, reg)
+	s.modelCache.Store(modelKey{TenantIDFromContext(ctx), product.ID}, reg)
 	return detailFromRegistry(reg, product)
 }
 
-// ResetThingModel 把产品物模型恢复为创建时的标准模板（快照模板 ID 缺失时按内容匹配内置模板）。
+// ResetThingModel 把产品物模型恢复为创建时的标准模板。
 func (s *Service) ResetThingModel(ctx context.Context, productID int64) (thingmodel.ModelDetail, error) {
+	if err := requirePermission(ctx, PermWrite); err != nil {
+		return thingmodel.ModelDetail{}, err
+	}
 	s.modelEditMu.Lock()
 	defer s.modelEditMu.Unlock()
 
@@ -94,30 +104,85 @@ func (s *Service) ResetThingModel(ctx context.Context, productID int64) (thingmo
 		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "invalid thing model snapshot: %v", err)
 	}
 	templateID := snap.TemplateID
-	if templateID != "" {
-		if !s.models.HasModel(templateID) {
-			return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "unknown baseline template %q", templateID)
-		}
-	} else {
-		matched, err := findStandardTemplate(s.models, product.ModelID, snap)
-		if err != nil {
-			return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "%v", err)
-		}
-		templateID = matched
+	if !s.models.HasModel(templateID) {
+		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "unknown baseline template %q", templateID)
 	}
 	updated, err := s.models.ExportModel(templateID, product.ModelID)
 	if err != nil {
 		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "reset thing model: %v", err)
 	}
+	updated, err = s.retainTelemetryFormats(ctx, product.ID, snap, updated)
+	if err != nil {
+		return thingmodel.ModelDetail{}, err
+	}
 	reg, err := thingmodel.LoadSnapshot(updated)
 	if err != nil {
 		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "reset thing model: %v", err)
 	}
+	if _, err := reg.ValidateProductParams(product.ModelID, product.Params); err != nil {
+		return thingmodel.ModelDetail{}, newError(CodeInvalidRequest, "product params: %v", err)
+	}
 	if err := s.store.UpdateProductModel(ctx, product.ID, updated); err != nil {
 		return thingmodel.ModelDetail{}, err
 	}
-	s.modelCache.Store(product.ID, reg)
+	s.modelCache.Store(modelKey{TenantIDFromContext(ctx), product.ID}, reg)
 	return detailFromRegistry(reg, product)
+}
+
+func (s *Service) checkTelemetryReuse(ctx context.Context, productID int64, snap *thingmodel.Snapshot, in ThingModelEditInput) error {
+	if in.Op != "add" || in.Kind != "telemetry" {
+		return nil
+	}
+	key := in.ModuleID + "." + in.Identifier
+	prior, ok := snap.RetainedTelemetry[key]
+	if !ok {
+		return nil
+	}
+	if prior.DataType != in.DataType || prior.Unit != in.Unit {
+		// The last device carrying this key may have been deleted since reset.
+		observed, err := s.store.ObservedTelemetryKeys(ctx, productID)
+		if err != nil {
+			return err
+		}
+		if observed[key] {
+			return newError(CodeConflict, "telemetry %s has observations with data type %s and unit %q, use another identifier", key, prior.DataType, prior.Unit)
+		}
+	}
+	// Once restored the active definition records the format again.
+	delete(snap.RetainedTelemetry, key)
+	return nil
+}
+
+// A reset removes custom definitions, but the device's latest and history rows
+// still share the same address. Keep format information only for observed keys.
+func (s *Service) retainTelemetryFormats(ctx context.Context, productID int64, old thingmodel.Snapshot, template []byte) ([]byte, error) {
+	observed, err := s.store.ObservedTelemetryKeys(ctx, productID)
+	if err != nil {
+		return nil, err
+	}
+	formats := make(map[string]thingmodel.TelemetryFormat)
+	for key, format := range old.RetainedTelemetry {
+		if observed[key] {
+			formats[key] = format
+		}
+	}
+	for _, module := range old.Modules {
+		for _, fn := range module.Telemetry {
+			key := module.ModuleID + "." + fn.Identifier
+			if fn.Origin == thingmodel.OriginCustom && observed[key] {
+				formats[key] = thingmodel.TelemetryFormat{DataType: fn.DataType, Unit: fn.Unit}
+			}
+		}
+	}
+	if len(formats) == 0 {
+		return template, nil
+	}
+	reset, err := thingmodel.ParseSnapshot(template)
+	if err != nil {
+		return nil, err
+	}
+	reset.RetainedTelemetry = formats
+	return json.Marshal(reset)
 }
 
 func detailFromRegistry(reg *thingmodel.Registry, product Product) (thingmodel.ModelDetail, error) {
@@ -128,30 +193,10 @@ func detailFromRegistry(reg *thingmodel.Registry, product Product) (thingmodel.M
 	return detail, nil
 }
 
-func findStandardTemplate(models *thingmodel.Registry, modelID string, current thingmodel.Snapshot) (string, error) {
-	current.TemplateID = ""
-	for _, templateID := range models.ModelIDs() {
-		raw, err := models.ExportModel(templateID, modelID)
-		if err != nil {
-			continue
-		}
-		candidate, err := thingmodel.ParseSnapshot(raw)
-		if err != nil {
-			continue
-		}
-		candidate.TemplateID = ""
-		if reflect.DeepEqual(candidate, current) {
-			return templateID, nil
-		}
-	}
-	return "", errors.New("cannot determine standard template for product thing model")
-}
-
 func applyThingModelEdit(snap *thingmodel.Snapshot, in ThingModelEditInput) error {
-	in.Op = strings.TrimSpace(in.Op)
-	in.Kind = strings.TrimSpace(in.Kind)
-	in.ModuleID = strings.TrimSpace(in.ModuleID)
-	in.Identifier = strings.TrimSpace(in.Identifier)
+	if (in.Kind != "property" || in.Op != "add") && (in.AccessMode != "" || in.WriteMode != "") {
+		return fmt.Errorf("accessMode and writeMode are only valid when adding properties")
+	}
 	switch in.Op {
 	case "rename":
 		return renameThingModelNode(snap, in)
@@ -238,6 +283,8 @@ func addThingModelNode(snap *thingmodel.Snapshot, in ThingModelEditInput) error 
 		fn.SourceMode = in.SourceMode
 		fn.ValueSource = in.ValueSource
 		fn.ParamKey = in.ParamKey
+		fn.AccessMode = in.AccessMode
+		fn.WriteMode = in.WriteMode
 	case "telemetry":
 		fn.DataType = in.DataType
 		fn.Unit = in.Unit

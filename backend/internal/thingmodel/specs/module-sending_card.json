@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "sending_card",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "发送卡", "en": "Sending card", "th": "การ์ดส่งสัญญาณ" },
+  "description": "发送卡特有项：卡温度、电压、通信状态、输出状态；输出控制复用 output 模块",
+  "telemetry": [
+    { "sourceMode": "device_only", "identifier": "card_temperature", "name": { "zh-CN": "卡温度", "en": "Card temperature", "th": "อุณหภูมิการ์ด" }, "dataType": "double", "unit": "°C", "specs": { "min": -40, "max": 150 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "card_voltage", "name": { "zh-CN": "卡电压", "en": "Card voltage", "th": "แรงดันไฟฟ้าการ์ด" }, "dataType": "double", "specs": { "min": 0, "max": 1000 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "comm_state", "name": { "zh-CN": "通信状态", "en": "Communication state", "th": "สถานะการสื่อสาร" }, "dataType": "enum", "specs": { "ref": "sending_card_comm_state" }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "output_state", "name": { "zh-CN": "输出状态", "en": "Output state", "th": "สถานะเอาต์พุต" }, "dataType": "enum", "specs": { "ref": "sending_card_output_state" }, "history": { "mode": 1 } }
+  ],
+  "services": [
+    { "identifier": "reboot", "name": { "zh-CN": "重启", "en": "Reboot", "th": "รีสตาร์ท" }, "callType": "async", "input": [{ "ref": "reboot_delay", "required": true }], "output": [] },
+    { "identifier": "query_status", "name": { "zh-CN": "查询状态", "en": "Query status", "th": "สอบถามสถานะ" }, "callType": "async", "input": [{ "ref": "query_fields", "required": true }], "output": [] }
+  ],
+  "events": [],
+  "enums": {
+    "sending_card_comm_state": [
+      { "value": 1, "code": "normal", "name": { "zh-CN": "正常", "en": "Normal", "th": "ปกติ" } },
+      { "value": 2, "code": "abnormal", "name": { "zh-CN": "异常", "en": "Abnormal", "th": "ผิดปกติ" } }
+    ],
+    "sending_card_output_state": [
+      { "value": 1, "code": "on", "name": { "zh-CN": "开启", "en": "On", "th": "เปิด" } },
+      { "value": 2, "code": "off", "name": { "zh-CN": "关闭", "en": "Off", "th": "ปิด" } }
+    ]
+  }
+}

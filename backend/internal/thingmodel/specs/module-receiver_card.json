@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "receiver_card",
+  "instances": { "kind": "SINGLE" },
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "接收卡", "en": "Receiver card", "th": "การ์ดรับสัญญาณ" },
+  "description": "接收卡特有项：温度、电压、工作状态",
+  "telemetry": [
+    { "sourceMode": "device_only", "identifier": "card_temperature", "name": { "zh-CN": "卡温度", "en": "Card temperature", "th": "อุณหภูมิการ์ด" }, "dataType": "double", "unit": "°C", "specs": { "min": -40, "max": 150 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "card_voltage", "name": { "zh-CN": "卡电压", "en": "Card voltage", "th": "แรงดันไฟฟ้าการ์ด" }, "dataType": "double", "specs": { "min": 0, "max": 1000 }, "history": { "mode": 1 } },
+    { "sourceMode": "device_only", "identifier": "work_state", "name": { "zh-CN": "工作状态", "en": "Work state", "th": "สถานะการทำงาน" }, "dataType": "enum", "specs": { "ref": "receiver_card_work_state" }, "history": { "mode": 1 } }
+  ],
+  "services": [
+    { "identifier": "reboot", "name": { "zh-CN": "重启", "en": "Reboot", "th": "รีสตาร์ท" }, "callType": "async", "input": [{ "ref": "reboot_delay", "required": true }], "output": [] },
+    { "identifier": "query_status", "name": { "zh-CN": "查询状态", "en": "Query status", "th": "สอบถามสถานะ" }, "callType": "async", "input": [{ "ref": "query_fields", "required": true }], "output": [] }
+  ],
+  "events": [],
+  "enums": {
+    "receiver_card_work_state": [
+      { "value": 1, "code": "normal", "name": { "zh-CN": "正常", "en": "Normal", "th": "ปกติ" } },
+      { "value": 2, "code": "error", "name": { "zh-CN": "故障", "en": "Error", "th": "ขัดข้อง" } },
+      { "value": 3, "code": "offline", "name": { "zh-CN": "离线", "en": "Offline", "th": "ออฟไลน์" } }
+    ]
+  }
+}

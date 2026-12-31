@@ -6,20 +6,28 @@
 
 | 路径 | 作用 |
 |---|---|
-| `src/main.ts` | 创建 router：`/` 重定向 `/devices`，`/products`、`/devices`、`/devices/:id`、`/thing-models` |
-| `src/App.vue` | 顶部导航（设备 / 产品 / 物模型）+ `RouterView` |
+| `src/main.ts` | 会话恢复与路由守卫，`/login` 登录。`/` 重定向 `/devices`，`/products`、`/devices`、`/devices/:id`、`/thing-models` |
+| `src/App.vue` | 当前租户、角色、退出及顶部导航（设备 / 产品 / 物模型）+ `RouterView` |
+| `src/api/auth.ts` | 在 sessionStorage 保存会话票据，启动后向服务端重新获取身份。登录、退出和到期切换会话版本，旧会话迟到响应丢弃 |
 | `src/api/http.ts` | `apiFetch<T>(url, init)`：非 2xx 取后端 `error.message` 抛 Error；204 返回 undefined |
 | `src/api/iot.ts` | 接口类型与 `iotApi.*` 调用封装（路径前缀 `/api/v1`） |
-| `src/views/ProductsView.vue` | 产品列表（含“产品参数”列）+ 创建（模板下拉取自 `/thing-model-templates`，按模板 `productParams` 填 `params` JSON）+ 编辑（名称、描述、`params` JSON）+ 删除（确认） |
-| `src/views/DevicesView.vue` | 设备列表 + 登记（产品下拉显示 `名称（编码）`）+ 删除（确认） |
-| `src/views/DeviceDetailView.vue` | 设备详情：编辑名称与生命周期状态、删除；按产品物模型快照与 `expandedInstances` 生成模拟上报表单（多实例项显示 `名称（output:1）`）；展示最新遥测与历史遥测（遥测项下拉、`from`/`to` 本地时间输入默认最近 1 小时、粒度自动/raw/5m/1h/1d、查询按钮，表格按 `t` 毫秒渲染；raw 显示值，聚合显示平均/最小/最大） |
+| `src/views/ProductsView.vue` | 产品列表与接入方式选择（创建后固定）+ 创建（模板下拉取自 `/thing-model-templates`，按模板 `productParams` 填 `params` JSON）+ 编辑（名称、描述、`params` JSON）+ 删除（确认） |
+| `src/views/DevicesView.vue` | 设备树 + 登记（产品和父设备）+ 删除（确认） |
+| `src/views/DeviceDetailView.vue` | 设备详情：编辑名称与生命周期状态、删除；按产品物模型快照与 `expandedInstances` 为手工型生成上报表单（多实例项显示 `名称（output:1）`）；展示最新遥测与历史遥测（遥测项下拉、`from`/`to` 本地时间输入默认最近 1 小时、粒度自动/raw/5m/1h/1d、查询按钮，表格按 `t` 毫秒渲染；raw 显示值，聚合显示平均/最小/最大） |
 | `src/views/ThingModelsView.vue` | 物模型查看与编辑：按产品选择（`?product=<id>` 指定），展示来源模板、产品参数表、动作卡片表、模块实例规则与 `expandedInstances`、四类功能；用文字徽标 + 蓝/橙颜色区分 `standard`/`custom`，支持模块/功能改名、新增模块与四类功能表单、恢复标准模板 |
+| `src/components/` | `DeviceDiagnostics` 展示合成协议和执行计数，`DeviceTimeline` 查询历史和事件，`ModelValueInput` 按模型取值 |
 | `eslint.config.js` | ESLint 9 flat config：`@eslint/js` recommended + typescript-eslint recommended + `pluginVue.configs['flat/essential']` |
+
+## 联调与验收
+
+- 角色权限由 `profile.permissions` 给出，设备功能以 `attributes` 接口的 `supported/allowed/reason` 为准。查看产品和设备可用只读身份，服务、主动采集和配置同步用操作员，维护与模拟用管理员。接口校验见[权限清单](http-api.md)。
+- 检查执行记录、最新遥测和配置目标时，分别确认请求号、实际观测时间、目标版本与同步状态。模拟 B 取回执行回执后须再采集。示例见[接入练习](device-access.md)。
+- 运行 `node --test tests/http.test.mjs` 检查当前会话过期、登录错误和旧请求的迟到响应。窄屏核对 390px 下的读写标识、表格滚动和操作入口。
 
 ## 约定
 
-- 所有后端调用走 `iotApi`，不散落 `fetch`。
-- 产品与物模型一对一：创建产品只选内置模板，物模型列链接到 `/thing-models?product=<id>`；设备列表与设备详情的物模型也按 `productId` 跳转。
+- 身份调用走 `auth.ts`，IoT 调用走 `iotApi`，不散落 `fetch`。
+- 产品与物模型一对一：创建时选择内置模板与接入方式，按模板填写产品参数，物模型列链接到 `/thing-models?product=<id>`；设备列表与设备详情的物模型也按 `productId` 跳转。
 - 下拉选项带编码避免重名歧义：模板/产品选项文案 `名称（编码）`。
 - 数据管理页面按 `ai/conventions.md`「数据管理页面（增删改查完整）」：列表 + 创建 + 编辑 + 删除（二次确认），删除冲突展示后端 `error.message`。
 - 设备列表与详情页的状态文案统一：`1` 启用、`2` 停用，其他值显示原值。

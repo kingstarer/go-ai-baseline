@@ -1,9 +1,8 @@
 package config
 
 import (
-	"strings"
-
 	"os"
+	"strings"
 )
 
 // Config 是进程级配置，全部来自环境变量并带本地开发默认值。
@@ -18,8 +17,8 @@ type Config struct {
 func Load() (Config, error) {
 	cfg := Config{
 		HTTPAddr:      getenv("APP_HTTP_ADDR", ":8080"),
-		DatabaseURL:   getenv("APP_DATABASE_URL", "postgres://postgres:postgres@localhost:5432/app?sslmode=disable"),
-		TimeseriesURL: getenv("APP_TIMESERIES_URL", "postgres://postgres:postgres@localhost:5432/app_timeseries?sslmode=disable"),
+		DatabaseURL:   getenv("APP_DATABASE_URL", "postgres://postgres@localhost:5432/app?sslmode=disable"),
+		TimeseriesURL: getenv("APP_TIMESERIES_URL", "postgres://postgres@localhost:5432/app_timeseries?sslmode=disable"),
 		LogLevel:      getenv("APP_LOG_LEVEL", "info"),
 	}
 	for _, origin := range strings.Split(getenv("APP_CORS_ORIGINS", "http://localhost:5173"), ",") {

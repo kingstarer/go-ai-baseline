@@ -1,0 +1,434 @@
+{
+  "schemaVersion": 1,
+  "moduleId": "output",
+  "revision": "2026-12-31",
+  "languages": [
+    "zh-CN",
+    "en",
+    "th"
+  ],
+  "name": {
+    "zh-CN": "输出",
+    "en": "Output",
+    "th": "เอาต์พุต"
+  },
+  "instances": {
+    "kind": "PRODUCT_COUNT",
+    "min": 1,
+    "countSource": "outputCount"
+  },
+  "properties": [
+    {
+      "sourceMode": "derivable",
+      "module": "output",
+      "identifier": "max_resolution_width",
+      "name": {
+        "zh-CN": "最大输出宽度",
+        "en": "Maximum output width",
+        "th": "ความกว้างเอาต์พุตสูงสุด"
+      },
+      "dataType": "int32",
+      "unit": "px",
+      "specs": {
+        "min": 1
+      },
+      "valueSource": "product_params",
+      "paramKey": "maxResolutionWidth",
+      "description": {
+        "zh-CN": "产品维护的上限，不从当前分辨率倒推",
+        "en": "Product-maintained cap, not inferred from the current resolution",
+        "th": "ค่าสูงสุดที่ผลิตภัณฑ์กำหนด ไม่ได้คำนวณย้อนจากความละเอียดปัจจุบัน"
+      }
+    },
+    {
+      "sourceMode": "derivable",
+      "module": "output",
+      "identifier": "max_resolution_height",
+      "name": {
+        "zh-CN": "最大输出高度",
+        "en": "Maximum output height",
+        "th": "ความสูงเอาต์พุตสูงสุด"
+      },
+      "dataType": "int32",
+      "unit": "px",
+      "specs": {
+        "min": 1
+      },
+      "valueSource": "product_params",
+      "paramKey": "maxResolutionHeight",
+      "description": {
+        "zh-CN": "产品维护的上限，不从当前分辨率倒推",
+        "en": "Product-maintained cap, not inferred from the current resolution",
+        "th": "ค่าสูงสุดที่ผลิตภัณฑ์กำหนด ไม่ได้คำนวณย้อนจากความละเอียดปัจจุบัน"
+      }
+    }
+  ],
+  "telemetry": [
+    {
+      "sourceMode": "device_only",
+      "module": "output",
+      "identifier": "brightness",
+      "name": {
+        "zh-CN": "当前亮度",
+        "en": "Brightness",
+        "th": "ความสว่างปัจจุบัน"
+      },
+      "dataType": "float",
+      "unit": "%",
+      "specs": {
+        "min": 0,
+        "max": 100,
+        "step": 0.1
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "设备回读的百分比；厂家原值（如 0–255）由适配器换算，单位不明的原值不填",
+        "en": "Percentage read back from the device; vendor raw values (e.g. 0–255) are converted by the adapter; raw values with unknown units are not filled",
+        "th": "ค่าเปอร์เซ็นต์ที่อ่านกลับจากอุปกรณ์ ค่าดิบของผู้ผลิต (เช่น 0–255) ให้อะแดปเตอร์แปลง ค่าดิบที่ไม่ทราบหน่วยไม่กรอก"
+      }
+    },
+    {
+      "sourceMode": "derivable",
+      "module": "output",
+      "identifier": "volume",
+      "name": {
+        "zh-CN": "当前音量",
+        "en": "Volume",
+        "th": "ระดับเสียงปัจจุบัน"
+      },
+      "dataType": "float",
+      "unit": "%",
+      "specs": {
+        "min": 0,
+        "max": 100,
+        "step": 1
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "百分比；厂家音阶（如 0–15）由适配器换算",
+        "en": "Percentage; vendor scales (e.g. 0–15) are converted by the adapter",
+        "th": "เปอร์เซ็นต์ มาตราส่วนของผู้ผลิต (เช่น 0–15) ให้อะแดปเตอร์แปลง"
+      }
+    },
+    {
+      "sourceMode": "derivable",
+      "module": "output",
+      "identifier": "mute",
+      "name": {
+        "zh-CN": "静音状态",
+        "en": "Mute status",
+        "th": "สถานะปิดเสียง"
+      },
+      "dataType": "bool",
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "不把音量为 0 当成静音",
+        "en": "Volume 0 is not treated as muted",
+        "th": "ระดับเสียง 0 ไม่ถือว่าปิดเสียง"
+      }
+    },
+    {
+      "sourceMode": "derivable",
+      "module": "output",
+      "identifier": "screen_state",
+      "name": {
+        "zh-CN": "显示状态",
+        "en": "Display state",
+        "th": "สถานะการแสดงผล"
+      },
+      "dataType": "enum",
+      "specs": {
+        "ref": "screen_state"
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "显示或黑屏；黑屏不等于物理断电",
+        "en": "Displaying or blank; blank does not mean physically powered off",
+        "th": "แสดงผลหรือจอดำ จอดำไม่ได้แปลว่าตัดไฟจริง"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "module": "output",
+      "identifier": "resolution_width",
+      "name": {
+        "zh-CN": "当前输出宽度",
+        "en": "Output width",
+        "th": "ความกว้างเอาต์พุตปัจจุบัน"
+      },
+      "dataType": "int32",
+      "unit": "px",
+      "specs": {
+        "min": 1
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "与高度同一次上报配对，避免拼出混合分辨率",
+        "en": "Paired with height in the same report to avoid mixed resolutions",
+        "th": "จับคู่กับความสูงในการรายงานครั้งเดียวกัน เพื่อไม่ให้ได้ความละเอียดผสม"
+      }
+    },
+    {
+      "sourceMode": "device_only",
+      "module": "output",
+      "identifier": "resolution_height",
+      "name": {
+        "zh-CN": "当前输出高度",
+        "en": "Output height",
+        "th": "ความสูงเอาต์พุตปัจจุบัน"
+      },
+      "dataType": "int32",
+      "unit": "px",
+      "specs": {
+        "min": 1
+      },
+      "history": {
+        "mode": 1
+      },
+      "description": {
+        "zh-CN": "与宽度同一次上报配对",
+        "en": "Paired with width in the same report",
+        "th": "จับคู่กับความกว้างในการรายงานครั้งเดียวกัน"
+      }
+    }
+  ],
+  "services": [
+    {
+      "module": "output",
+      "identifier": "set_brightness",
+      "name": {
+        "zh-CN": "设置亮度",
+        "en": "Set brightness",
+        "th": "ตั้งความสว่าง"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "brightness",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "下发值与回读值分别核对单位",
+        "en": "Dispatched and read-back values have their units checked separately",
+        "th": "ค่าที่ส่งและค่าที่อ่านกลับตรวจสอบหน่วยแยกกัน"
+      }
+    },
+    {
+      "module": "output",
+      "identifier": "set_volume",
+      "name": {
+        "zh-CN": "设置音量",
+        "en": "Set volume",
+        "th": "ตั้งระดับเสียง"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "volume",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "百分比",
+        "en": "Percentage",
+        "th": "เปอร์เซ็นต์"
+      }
+    },
+    {
+      "module": "output",
+      "identifier": "set_mute",
+      "name": {
+        "zh-CN": "设置静音",
+        "en": "Set mute",
+        "th": "ตั้งการปิดเสียง"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "mute",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "不用把音量调到 0 冒充静音",
+        "en": "Do not fake mute by setting volume to 0",
+        "th": "ไม่ใช้การตั้งระดับเสียงเป็น 0 แทนการปิดเสียง"
+      }
+    },
+    {
+      "module": "output",
+      "identifier": "set_screen_state",
+      "name": {
+        "zh-CN": "开关屏",
+        "en": "Set display state",
+        "th": "เปิด/ปิดจอ"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "screen_state",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "显示或黑屏，不是物理断电",
+        "en": "Displaying or blank, not physically powering off",
+        "th": "แสดงผลหรือจอดำ ไม่ใช่ตัดไฟจริง"
+      }
+    },
+    {
+      "module": "output",
+      "identifier": "set_resolution",
+      "name": {
+        "zh-CN": "设置输出分辨率",
+        "en": "Set output resolution",
+        "th": "ตั้งความละเอียดเอาต์พุต"
+      },
+      "callType": "async",
+      "input": [
+        {
+          "ref": "resolution_width",
+          "required": true
+        },
+        {
+          "ref": "resolution_height",
+          "required": true
+        }
+      ],
+      "output": [],
+      "description": {
+        "zh-CN": "不能超过最大输出宽高",
+        "en": "Must not exceed the maximum output width and height",
+        "th": "ต้องไม่เกินความกว้างและความสูงเอาต์พุตสูงสุด"
+      }
+    }
+  ],
+  "events": [
+    {
+      "module": "output",
+      "identifier": "screen_state_changed",
+      "name": {
+        "zh-CN": "显示状态变化",
+        "en": "Display state changed",
+        "th": "สถานะการแสดงผลเปลี่ยนแปลง"
+      },
+      "type": "info",
+      "params": [
+        {
+          "ref": "screen_state",
+          "required": true
+        }
+      ]
+    }
+  ],
+  "fields": {
+    "brightness": {
+      "name": {
+        "zh-CN": "亮度",
+        "en": "Brightness",
+        "th": "ความสว่าง"
+      },
+      "dataType": "float",
+      "unit": "%",
+      "specs": {
+        "min": 0,
+        "max": 100,
+        "step": 0.1
+      }
+    },
+    "volume": {
+      "name": {
+        "zh-CN": "音量",
+        "en": "Volume",
+        "th": "ระดับเสียง"
+      },
+      "dataType": "float",
+      "unit": "%",
+      "specs": {
+        "min": 0,
+        "max": 100,
+        "step": 1
+      }
+    },
+    "mute": {
+      "name": {
+        "zh-CN": "静音",
+        "en": "Mute",
+        "th": "ปิดเสียง"
+      },
+      "dataType": "bool"
+    },
+    "screen_state": {
+      "name": {
+        "zh-CN": "显示状态",
+        "en": "Display state",
+        "th": "สถานะการแสดงผล"
+      },
+      "dataType": "enum",
+      "specs": {
+        "ref": "screen_state"
+      }
+    },
+    "resolution_width": {
+      "name": {
+        "zh-CN": "输出宽度",
+        "en": "Output width",
+        "th": "ความกว้างเอาต์พุต"
+      },
+      "dataType": "int32",
+      "unit": "px",
+      "specs": {
+        "min": 1
+      }
+    },
+    "resolution_height": {
+      "name": {
+        "zh-CN": "输出高度",
+        "en": "Output height",
+        "th": "ความสูงเอาต์พุต"
+      },
+      "dataType": "int32",
+      "unit": "px",
+      "specs": {
+        "min": 1
+      }
+    }
+  },
+  "enums": {
+    "screen_state": [
+      {
+        "value": 1,
+        "code": "displaying",
+        "name": {
+          "zh-CN": "显示",
+          "en": "Displaying",
+          "th": "แสดงผล"
+        }
+      },
+      {
+        "value": 2,
+        "code": "blank",
+        "name": {
+          "zh-CN": "黑屏",
+          "en": "Blank",
+          "th": "จอดำ"
+        }
+      }
+    ]
+  }
+}

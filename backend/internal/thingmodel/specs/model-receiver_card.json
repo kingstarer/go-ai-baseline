@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "modelId": "receiver_card",
+  "revision": "2026-12-17",
+  "languages": ["zh-CN", "en", "th"],
+  "name": { "zh-CN": "接收卡", "en": "Receiver card", "th": "การ์ดรับสัญญาณ" },
+  "moduleRefs": ["device", "receiver_card"]
+}
