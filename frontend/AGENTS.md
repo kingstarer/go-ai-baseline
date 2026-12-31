@@ -18,6 +18,8 @@ Vue 3.5 + vue-router 4 + Vite 6 + TypeScript 5.7（strict），无状态管理�
 
 ## 命令
 
+Windows 自动化先用 `Get-Command node.exe,npm.cmd` 定位可执行文件，再用 `node.exe -v` 核对版本。需要切换版本时，只在当前 PowerShell 进程把已安装的目标 Node.js 目录放到 `$env:Path` 最前面，复核版本后调用 `npm.cmd`，避免影响其他会话。本机特有的工具限制可写在仓库根目录的 `AGENTS.local.md`。
+
 ```bash
 cd frontend
 npm ci
